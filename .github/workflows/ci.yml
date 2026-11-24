@@ -1,0 +1,29 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    outputs:
+      weeks: ${{ steps.find.outputs.weeks }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: find
+        run: echo "weeks=$(ls -d week-*/ 2>/dev/null | sed 's#/##' | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
+  test:
+    needs: discover
+    if: needs.discover.outputs.weeks != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        week: ${{ fromJson(needs.discover.outputs.weeks) }}
+    defaults:
+      run:
+        working-directory: ${{ matrix.week }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - run: pytest -q

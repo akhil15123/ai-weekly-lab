@@ -1,0 +1,19 @@
+# ai-weekly-lab
+
+One new AI engineering project every week, improved a little every day.
+Each week lives in its own folder with its own README, tests and roadmap.
+
+| Week | Project | Concept |
+|------|---------|---------|
+| 01 | [semcache-llm](https://github.com/akhil15123/semcache-llm) | Semantic caching for LLM calls (separate repo) |
+
+## Layout
+
+```
+week-NN-<project>/
+  README.md      what it is, how to run it, results
+  ROADMAP.md     next steps, ticked off as they land
+  src/ tests/    code and tests
+```
+
+CI runs each week folder's tests independently.
