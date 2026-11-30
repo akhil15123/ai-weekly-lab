@@ -21,6 +21,7 @@ class FakePaperclip:
         self.by_short = {v: k for k, v in agents.items()}
         self.issues: dict[str, dict] = {}
         self.comments: dict[str, list[dict]] = {}
+        self.documents: dict[tuple[str, str], dict] = {}
         self.requests: list[tuple[str, str, dict]] = []
         self._ids = itertools.count(1)
         self._lock = threading.Lock()
@@ -52,6 +53,22 @@ class FakePaperclip:
             issue = self.issues[iid]
             action = parts[3] if len(parts) > 3 else None
 
+            if action == "documents" and len(parts) == 5:
+                key = parts[4]
+                doc = self.documents.get((iid, key))
+                if method == "GET":
+                    return (200, doc) if doc else (404, {"error": "no such document"})
+                if method == "PUT":
+                    current_rev = doc["latestRevisionId"] if doc else None
+                    if body.get("baseRevisionId") != current_rev:
+                        return 409, {"error": "stale baseRevisionId"}
+                    rev = f"rev-{next(self._ids)}"
+                    n = (doc["revisionNumber"] + 1) if doc else 1
+                    self.documents[(iid, key)] = {
+                        "key": key, "title": body.get("title", key), "format": body.get("format", "markdown"),
+                        "body": body["body"], "latestRevisionId": rev, "revisionNumber": n,
+                    }
+                    return 200, self.documents[(iid, key)]
             if method == "GET" and action is None:
                 return 200, issue
             if method == "GET" and action == "comments":
@@ -97,7 +114,7 @@ class FakePaperclip:
                 self.end_headers()
                 self.wfile.write(data)
 
-            do_GET = do_POST = do_PATCH = _do
+            do_GET = do_POST = do_PATCH = do_PUT = _do
 
             def log_message(self, *args):  # keep test output quiet
                 pass

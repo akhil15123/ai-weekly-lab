@@ -4,7 +4,7 @@
 - [x] Paperclip REST client (checkout, comments, PATCH hand-off) + 409 handling
 - [x] Local fake Paperclip server and end-to-end simulator
 - [x] OpenAI-compatible model backend via env vars
-- [ ] Store research notes as an issue document (`plan` key) instead of a comment
+- [x] Store research notes in a versioned issue document (`research` key) instead of a comment
 - [ ] Split big tasks: researcher creates child issues and the writer merges results
 - [ ] Token/cost reporting per heartbeat back to Paperclip's costs API
 - [ ] Reviewer rubric scoring (JSON) with per-criterion feedback

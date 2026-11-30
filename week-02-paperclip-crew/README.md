@@ -23,7 +23,10 @@ On a heartbeat Paperclip runs `paperclip-crew --role <role>` with
    another agent owns it, and per Paperclip's contract it is never retried).
 2. **Read** the issue and its comment thread.
 3. **Think**: call the model with the role prompt plus the thread.
-4. **Hand off** in a single `PATCH /api/issues/{id}`: post the output as a
+4. The researcher saves its notes as a versioned issue **document**
+   (`PUT /api/issues/{id}/documents/research`, passing `baseRevisionId` on
+   updates); the writer and reviewer read that one canonical copy.
+5. **Hand off** in a single `PATCH /api/issues/{id}`: post the output as a
    comment, set the status, and reassign to the next role. Paperclip then
    wakes the new assignee.
 
@@ -34,12 +37,12 @@ unparseable verdict) the task goes to `blocked` with a note for a human.
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                              # 12 tests, all offline
+pytest -q                              # 14 tests, all offline
 python -m paperclip_crew.simulate      # full crew against a local fake Paperclip
 ```
 
 The simulator starts an in-process HTTP server that mimics the slice of the
-Paperclip API the crew uses (checkout, comments, PATCH hand-off), so the real
+Paperclip API the crew uses (checkout, comments, documents, PATCH hand-off), so the real
 HTTP client is exercised end to end without installing Paperclip.
 
 ### Models
@@ -63,7 +66,7 @@ set `CREW_RESEARCHER_AGENT`, `CREW_WRITER_AGENT`, `CREW_REVIEWER_AGENT`.
 
 ```
 src/paperclip_crew/
-  client.py    stdlib REST client (checkout, comments, PATCH)
+  client.py    stdlib REST client (checkout, comments, documents, PATCH)
   roles.py     role prompts + hand-off state machine
   agent.py     one heartbeat: claim -> read -> think -> hand off
   llm.py       offline TemplateLLM + OpenAI-compatible client

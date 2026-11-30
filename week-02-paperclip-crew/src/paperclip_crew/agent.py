@@ -15,6 +15,7 @@ from .llm import LLM
 from .roles import ROLES, next_step
 
 COMMENT_TAG = "<!-- crew:{role} -->"
+RESEARCH_DOC = "research"
 CLAIMABLE = ["todo", "backlog", "blocked", "in_review", "in_progress"]
 
 
@@ -45,10 +46,12 @@ class RunContext:
         )
 
 
-def build_prompt(issue: dict, comments: list[dict]) -> str:
+def build_prompt(issue: dict, comments: list[dict], research: str | None = None) -> str:
     lines = [f"Task: {issue.get('title', '').strip()}"]
     if issue.get("description"):
         lines += ["", issue["description"].strip()]
+    if research:
+        lines += ["", f"Research notes (document '{RESEARCH_DOC}'):", research.strip()]
     if comments:
         lines += ["", "Thread so far:"]
         for c in comments:
@@ -75,11 +78,20 @@ def run_once(role: str, ctx: RunContext, client, llm: LLM) -> str:
 
     issue = client.get_issue(ctx.task_id)
     comments = client.list_comments(ctx.task_id)
-    output = llm.complete(ROLES[role].system_prompt, build_prompt(issue, comments)).strip()
+    research_doc = None if role == "researcher" else client.get_document(ctx.task_id, RESEARCH_DOC)
+    research = research_doc.get("body") if research_doc else None
+    output = llm.complete(ROLES[role].system_prompt, build_prompt(issue, comments, research)).strip()
 
     revisions = count_revisions(comments)
     hand = next_step(role, output, revisions, ctx.max_revisions, ctx.agents)
-    body = f"{COMMENT_TAG.format(role=role)}\n**{role}**\n\n{output}"
+    if role == "researcher":
+        # Notes live in a versioned issue document so later roles (and humans)
+        # read one canonical copy instead of digging through the thread.
+        doc = client.put_document(ctx.task_id, RESEARCH_DOC, output, title="Research notes")
+        shown = f"Research notes saved to the `{RESEARCH_DOC}` document (revision {doc.get('revisionNumber', 1)})."
+    else:
+        shown = output
+    body = f"{COMMENT_TAG.format(role=role)}\n**{role}**\n\n{shown}"
     if hand.status == "blocked":
         body += "\n\n_Needs a human: review did not converge._"
     fields = {"status": hand.status, "comment": body}

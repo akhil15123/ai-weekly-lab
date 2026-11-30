@@ -9,11 +9,13 @@ AGENTS = {"researcher": "researcher", "writer": "writer", "reviewer": "reviewer"
 
 
 def test_happy_path_goes_research_write_review_done():
-    issue, comments, log, _ = run_crew("Explain vector search", TemplateLLM())
+    issue, comments, log, fake = run_crew("Explain vector search", TemplateLLM())
     assert issue["status"] == "done"
     roles = [c["body"].split("**")[1] for c in comments]
     assert roles == ["researcher", "writer", "reviewer"]
-    assert "Research notes: Explain vector search" in comments[0]["body"]
+    doc = fake.documents[(issue["id"], "research")]
+    assert "Research notes: Explain vector search" in doc["body"]
+    assert "saved to the `research` document" in comments[0]["body"]
     assert log[-1].startswith("reviewer: handed off -> - (done)")
 
 
@@ -109,3 +111,39 @@ def test_parse_verdict(text, expected):
 
 def test_unclear_verdict_escalates():
     assert next_step("reviewer", "hmm", 0, 2, AGENTS).status == "blocked"
+
+
+class RecordingLLM(TemplateLLM):
+    def __init__(self):
+        super().__init__()
+        self.prompts = []
+
+    def complete(self, system, user):
+        self.prompts.append((system, user))
+        return super().complete(system, user)
+
+
+def test_writer_reads_research_from_document_not_thread():
+    llm = RecordingLLM()
+    run_crew("Explain vector search", llm)
+    writer_prompt = next(u for s, u in llm.prompts if "ROLE: writer" in s)
+    assert "Research notes (document 'research'):" in writer_prompt
+    assert "Point 2: one practical example" in writer_prompt
+
+
+def test_document_updates_use_latest_revision_and_reject_stale():
+    fake = FakePaperclip({"a": "researcher"})
+    url = fake.serve()
+    try:
+        iid = fake.create_issue("t")
+        client = PaperclipClient(url, "k")
+        assert client.get_document(iid, "research") is None
+        first = client.put_document(iid, "research", "v1")
+        second = client.put_document(iid, "research", "v2")
+        assert (first["revisionNumber"], second["revisionNumber"]) == (1, 2)
+        assert client.get_document(iid, "research")["body"] == "v2"
+        with pytest.raises(Conflict):
+            client._request("PUT", f"/api/issues/{iid}/documents/research",
+                            {"body": "v3", "baseRevisionId": first["latestRevisionId"]})
+    finally:
+        fake.close()

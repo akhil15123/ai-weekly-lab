@@ -68,3 +68,20 @@ class PaperclipClient:
 
     def add_comment(self, issue_id: str, body: str) -> dict:
         return self._request("POST", f"/api/issues/{issue_id}/comments", {"body": body})
+
+    # -- documents --------------------------------------------------------
+    def get_document(self, issue_id: str, key: str) -> dict | None:
+        try:
+            return self._request("GET", f"/api/issues/{issue_id}/documents/{key}")
+        except PaperclipError as exc:
+            if exc.status == 404:
+                return None
+            raise
+
+    def put_document(self, issue_id: str, key: str, body: str, title: str | None = None) -> dict:
+        """Create or update a markdown document, passing the current revision when one exists."""
+        current = self.get_document(issue_id, key)
+        payload: dict[str, Any] = {"title": title or key, "format": "markdown", "body": body}
+        if current and current.get("latestRevisionId"):
+            payload["baseRevisionId"] = current["latestRevisionId"]
+        return self._request("PUT", f"/api/issues/{issue_id}/documents/{key}", payload)
