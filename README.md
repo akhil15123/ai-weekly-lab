@@ -6,6 +6,7 @@ Each week lives in its own folder with its own README, tests and roadmap.
 | Week | Project | Concept |
 |------|---------|---------|
 | 01 | [semcache-llm](https://github.com/akhil15123/semcache-llm) | Semantic caching for LLM calls (separate repo) |
+| 02 | [paperclip-crew](week-02-paperclip-crew) | Researcher/writer/reviewer agent crew on the Paperclip orchestrator |
 
 ## Layout
 

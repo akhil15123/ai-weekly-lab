@@ -1,0 +1,72 @@
+# Week 02: paperclip-crew
+
+A three-agent crew (**researcher → writer → reviewer**) that runs inside
+[Paperclip](https://github.com/paperclipai/paperclip), the open-source
+orchestrator for teams of AI agents. Paperclip owns the task board, wake-ups
+and budgets; this package is the agents' brains.
+
+```
+            assign             assign               APPROVE
+ issue ──► researcher ──notes──► writer ──draft──► reviewer ──────► done
+                                   ▲                  │
+                                   └──── REVISE ──────┘  (max N times, then "blocked" for a human)
+```
+
+## How it plugs into Paperclip
+
+Each crew member is a Paperclip agent using the built-in **process adapter**.
+On a heartbeat Paperclip runs `paperclip-crew --role <role>` with
+`PAPERCLIP_API_URL`, `PAPERCLIP_API_KEY`, `PAPERCLIP_AGENT_ID`,
+`PAPERCLIP_TASK_ID` and `PAPERCLIP_RUN_ID` set. One heartbeat:
+
+1. **Claim** the task with `POST /api/issues/{id}/checkout` (a `409` means
+   another agent owns it, and per Paperclip's contract it is never retried).
+2. **Read** the issue and its comment thread.
+3. **Think**: call the model with the role prompt plus the thread.
+4. **Hand off** in a single `PATCH /api/issues/{id}`: post the output as a
+   comment, set the status, and reassign to the next role. Paperclip then
+   wakes the new assignee.
+
+The review loop is bounded: after `CREW_MAX_REVISIONS` rejections (or an
+unparseable verdict) the task goes to `blocked` with a note for a human.
+
+## Run it
+
+```bash
+pip install -e ".[dev]"
+pytest -q                              # 12 tests, all offline
+python -m paperclip_crew.simulate      # full crew against a local fake Paperclip
+```
+
+The simulator starts an in-process HTTP server that mimics the slice of the
+Paperclip API the crew uses (checkout, comments, PATCH hand-off), so the real
+HTTP client is exercised end to end without installing Paperclip.
+
+### Models
+
+- No config: `TemplateLLM`, a deterministic offline stand-in for tests/demos.
+- `CREW_LLM_BASE_URL` (+ `CREW_LLM_MODEL`, `CREW_LLM_API_KEY`): any
+  OpenAI-compatible chat endpoint, e.g. Ollama at `http://localhost:11434/v1`.
+
+### With a real Paperclip
+
+```bash
+npx paperclipai@latest onboard --yes   # Paperclip UI/API on :3100
+pip install -e .                        # puts paperclip-crew on PATH
+```
+
+Create the three agents from [`company/crew-agents.json`](company/crew-agents.json),
+then create an issue assigned to `researcher`. If your agent shortnames differ,
+set `CREW_RESEARCHER_AGENT`, `CREW_WRITER_AGENT`, `CREW_REVIEWER_AGENT`.
+
+## Layout
+
+```
+src/paperclip_crew/
+  client.py    stdlib REST client (checkout, comments, PATCH)
+  roles.py     role prompts + hand-off state machine
+  agent.py     one heartbeat: claim -> read -> think -> hand off
+  llm.py       offline TemplateLLM + OpenAI-compatible client
+  fake.py      local fake Paperclip API server for tests/demo
+  simulate.py  wakes whoever is assigned until done/blocked
+```

@@ -1,0 +1,35 @@
+{
+  "_comment": "Agent definitions to create in Paperclip (UI or POST /api/companies/{companyId}/agents). Each uses the process adapter.",
+  "agents": [
+    {
+      "name": "Researcher",
+      "urlKey": "researcher",
+      "adapterType": "process",
+      "adapterConfig": {
+        "command": "paperclip-crew --role researcher",
+        "env": { "CREW_LLM_BASE_URL": "http://localhost:11434/v1", "CREW_LLM_MODEL": "llama3.1" },
+        "timeoutSec": 300
+      }
+    },
+    {
+      "name": "Writer",
+      "urlKey": "writer",
+      "adapterType": "process",
+      "adapterConfig": {
+        "command": "paperclip-crew --role writer",
+        "env": { "CREW_LLM_BASE_URL": "http://localhost:11434/v1", "CREW_LLM_MODEL": "llama3.1" },
+        "timeoutSec": 300
+      }
+    },
+    {
+      "name": "Reviewer",
+      "urlKey": "reviewer",
+      "adapterType": "process",
+      "adapterConfig": {
+        "command": "paperclip-crew --role reviewer",
+        "env": { "CREW_LLM_BASE_URL": "http://localhost:11434/v1", "CREW_LLM_MODEL": "llama3.1", "CREW_MAX_REVISIONS": "2" },
+        "timeoutSec": 300
+      }
+    }
+  ]
+}

@@ -1,0 +1,113 @@
+"""An in-memory stand-in for the slice of the Paperclip API the crew uses.
+
+It runs as a real local HTTP server, so tests and the demo exercise the
+actual ``PaperclipClient`` over the wire. It also plays the scheduler: after
+each update it reports which agent should wake next, like Paperclip waking
+the new assignee.
+"""
+
+from __future__ import annotations
+
+import itertools
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+
+class FakePaperclip:
+    def __init__(self, agents: dict[str, str]):
+        """``agents`` maps agent id -> shortname."""
+        self.agents = agents
+        self.by_short = {v: k for k, v in agents.items()}
+        self.issues: dict[str, dict] = {}
+        self.comments: dict[str, list[dict]] = {}
+        self.requests: list[tuple[str, str, dict]] = []
+        self._ids = itertools.count(1)
+        self._lock = threading.Lock()
+        self._server: ThreadingHTTPServer | None = None
+
+    # -- state helpers ----------------------------------------------------
+    def create_issue(self, title: str, description: str = "", assignee: str | None = None) -> str:
+        iid = f"issue-{next(self._ids)}"
+        self.issues[iid] = {
+            "id": iid, "title": title, "description": description, "status": "todo",
+            "assigneeAgentId": self.by_short.get(assignee, assignee), "checkedOutBy": None,
+        }
+        self.comments[iid] = []
+        return iid
+
+    def assignee_short(self, iid: str) -> str | None:
+        return self.agents.get(self.issues[iid]["assigneeAgentId"])
+
+    # -- request handling -------------------------------------------------
+    def handle(self, method: str, path: str, body: dict, headers: dict) -> tuple[int, object]:
+        with self._lock:
+            self.requests.append((method, path, body))
+            if not headers.get("Authorization", "").startswith("Bearer "):
+                return 401, {"error": "missing api key"}
+            parts = path.strip("/").split("/")  # api issues {id} [action]
+            if len(parts) < 3 or parts[:2] != ["api", "issues"] or parts[2] not in self.issues:
+                return 404, {"error": "not found"}
+            iid = parts[2]
+            issue = self.issues[iid]
+            action = parts[3] if len(parts) > 3 else None
+
+            if method == "GET" and action is None:
+                return 200, issue
+            if method == "GET" and action == "comments":
+                return 200, self.comments[iid]
+            if method == "POST" and action == "comments":
+                c = {"id": f"c{next(self._ids)}", "body": body["body"]}
+                self.comments[iid].append(c)
+                return 201, c
+            if method == "POST" and action == "checkout":
+                agent = body["agentId"]
+                owner = issue["checkedOutBy"]
+                if owner and owner != agent:
+                    return 409, {"error": "owned by another agent"}
+                if issue["status"] not in body.get("expectedStatuses", []):
+                    return 409, {"error": f"status {issue['status']} not expected"}
+                issue["checkedOutBy"] = agent
+                issue["status"] = "in_progress"
+                return 200, issue
+            if method == "PATCH" and action is None:
+                comment = body.pop("comment", None)
+                if "assigneeAgentId" in body:
+                    body["assigneeAgentId"] = self.by_short.get(body["assigneeAgentId"], body["assigneeAgentId"])
+                issue.update(body)
+                issue["checkedOutBy"] = None  # hand-off releases the claim
+                if comment:
+                    self.comments[iid].append({"id": f"c{next(self._ids)}", "body": comment})
+                return 200, issue
+            return 405, {"error": "method not allowed"}
+
+    # -- server -----------------------------------------------------------
+    def serve(self) -> str:
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def _do(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length)) if length else {}
+                code, payload = fake.handle(self.command, self.path, body, dict(self.headers))
+                data = json.dumps(payload).encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            do_GET = do_POST = do_PATCH = _do
+
+            def log_message(self, *args):  # keep test output quiet
+                pass
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self._server.serve_forever, daemon=True).start()
+        host, port = self._server.server_address
+        return f"http://{host}:{port}"
+
+    def close(self) -> None:
+        if self._server:
+            self._server.shutdown()
+            self._server.server_close()
