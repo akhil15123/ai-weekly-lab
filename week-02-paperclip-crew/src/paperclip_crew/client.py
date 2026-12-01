@@ -69,6 +69,13 @@ class PaperclipClient:
     def add_comment(self, issue_id: str, body: str) -> dict:
         return self._request("POST", f"/api/issues/{issue_id}/comments", {"body": body})
 
+    def create_issue(self, company_id: str, **fields: Any) -> dict:
+        return self._request("POST", f"/api/companies/{company_id}/issues", fields)
+
+    def list_children(self, company_id: str, parent_id: str) -> list[dict]:
+        out = self._request("GET", f"/api/companies/{company_id}/issues?parentIds={parent_id}&view=rows")
+        return out if isinstance(out, list) else out.get("issues", [])
+
     # -- documents --------------------------------------------------------
     def get_document(self, issue_id: str, key: str) -> dict | None:
         try:

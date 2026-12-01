@@ -5,7 +5,7 @@
 - [x] Local fake Paperclip server and end-to-end simulator
 - [x] OpenAI-compatible model backend via env vars
 - [x] Store research notes in a versioned issue document (`research` key) instead of a comment
-- [ ] Split big tasks: researcher creates child issues and the writer merges results
+- [x] Split big tasks: researcher creates child issues and the writer merges results
 - [ ] Token/cost reporting per heartbeat back to Paperclip's costs API
 - [ ] Reviewer rubric scoring (JSON) with per-criterion feedback
 - [ ] Tool use for the researcher (web search / local docs retrieval)

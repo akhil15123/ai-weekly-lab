@@ -8,6 +8,7 @@ output and reassigns the task to the next role in one PATCH.
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 
 from .client import Conflict
@@ -30,6 +31,8 @@ class RunContext:
         default_factory=lambda: {"researcher": "researcher", "writer": "writer", "reviewer": "reviewer"}
     )
     max_revisions: int = 2
+    company_id: str | None = None
+    min_subtopics: int = 2
 
     @classmethod
     def from_env(cls, env: dict | None = None) -> "RunContext":
@@ -43,7 +46,63 @@ class RunContext:
             run_id=env.get("PAPERCLIP_RUN_ID"),
             agents=agents,
             max_revisions=int(env.get("CREW_MAX_REVISIONS", "2")),
+            company_id=env.get("PAPERCLIP_COMPANY_ID"),
         )
+
+
+_SUBTOPIC_HEADER = re.compile(r"^\s*subtopics\s*:\s*$", re.I | re.M)
+
+
+def parse_subtopics(description: str | None) -> list[str]:
+    """Bullet lines under a ``Subtopics:`` line in the task description."""
+    if not description:
+        return []
+    m = _SUBTOPIC_HEADER.search(description)
+    if not m:
+        return []
+    out = []
+    for line in description[m.end():].splitlines():
+        line = line.strip()
+        if not line:
+            if out:
+                break
+            continue
+        if not line.startswith(("-", "*")):
+            break
+        out.append(line.lstrip("-* ").strip())
+    return [t for t in out if t]
+
+
+def _split_into_children(ctx: RunContext, client, issue: dict, subtopics: list[str]) -> str:
+    for topic in subtopics:
+        client.create_issue(
+            ctx.company_id,
+            title=f"{issue.get('title', '').strip()}: {topic}",
+            description=f"Research only this subtopic: {topic}",
+            assigneeAgentId=ctx.agents["researcher"],
+            parentId=ctx.task_id,
+            status="todo",
+        )
+    listing = "\n".join(f"- {t}" for t in subtopics)
+    client.update_issue(
+        ctx.task_id,
+        status="blocked",
+        assigneeAgentId=ctx.agents["writer"],
+        comment=f"{COMMENT_TAG.format(role='researcher')}\n**researcher**\n\n"
+        f"Split into {len(subtopics)} research subtasks. The writer picks this up when all are done:\n{listing}",
+    )
+    return f"researcher: split into {len(subtopics)} subtasks -> writer (blocked)"
+
+
+def _children_research(ctx: RunContext, client) -> str | None:
+    if not ctx.company_id:
+        return None
+    parts = []
+    for child in client.list_children(ctx.company_id, ctx.task_id):
+        doc = client.get_document(child["id"], RESEARCH_DOC)
+        if doc and doc.get("body"):
+            parts.append(f"### {child.get('title', child['id'])}\n{doc['body'].strip()}")
+    return "\n\n".join(parts) or None
 
 
 def build_prompt(issue: dict, comments: list[dict], research: str | None = None) -> str:
@@ -77,13 +136,24 @@ def run_once(role: str, ctx: RunContext, client, llm: LLM) -> str:
         return "skipped: task is owned by another agent"
 
     issue = client.get_issue(ctx.task_id)
+    is_child = bool(issue.get("parentId"))
+
+    if role == "researcher" and not is_child and ctx.company_id:
+        subtopics = parse_subtopics(issue.get("description"))
+        if len(subtopics) >= ctx.min_subtopics and not client.list_children(ctx.company_id, ctx.task_id):
+            return _split_into_children(ctx, client, issue, subtopics)
+
     comments = client.list_comments(ctx.task_id)
-    research_doc = None if role == "researcher" else client.get_document(ctx.task_id, RESEARCH_DOC)
-    research = research_doc.get("body") if research_doc else None
+    research = None
+    if role != "researcher":
+        research_doc = client.get_document(ctx.task_id, RESEARCH_DOC)
+        research = research_doc.get("body") if research_doc else _children_research(ctx, client)
     output = llm.complete(ROLES[role].system_prompt, build_prompt(issue, comments, research)).strip()
 
     revisions = count_revisions(comments)
     hand = next_step(role, output, revisions, ctx.max_revisions, ctx.agents)
+    if role == "researcher" and is_child:
+        hand = type(hand)("done", None)  # a research subtask ends with its notes
     if role == "researcher":
         # Notes live in a versioned issue document so later roles (and humans)
         # read one canonical copy instead of digging through the thread.

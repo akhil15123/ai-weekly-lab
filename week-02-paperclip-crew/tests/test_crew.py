@@ -147,3 +147,43 @@ def test_document_updates_use_latest_revision_and_reject_stale():
                             {"body": "v3", "baseRevisionId": first["latestRevisionId"]})
     finally:
         fake.close()
+
+
+from paperclip_crew.agent import parse_subtopics
+
+BIG_TASK = """Write a primer on RAG for new engineers.
+
+Subtopics:
+- chunking strategies
+- embedding model choice
+- evaluation metrics
+
+Keep it under a page."""
+
+
+def test_parse_subtopics():
+    assert parse_subtopics(BIG_TASK) == ["chunking strategies", "embedding model choice", "evaluation metrics"]
+    assert parse_subtopics("no list here") == []
+    assert parse_subtopics(None) == []
+
+
+def test_big_task_splits_into_children_and_writer_merges():
+    llm = RecordingLLM()
+    issue, comments, log, fake = run_crew("RAG primer", llm, description=BIG_TASK)
+    assert issue["status"] == "done"
+    children = [i for i in fake.issues.values() if i["parentId"] == issue["id"]]
+    assert len(children) == 3
+    assert all(c["status"] == "done" for c in children)
+    assert all((c["id"], "research") in fake.documents for c in children)
+    assert "Split into 3 research subtasks" in comments[0]["body"]
+    assert log[0].startswith("researcher: split into 3")
+
+    writer_prompt = next(u for s, u in llm.prompts if "ROLE: writer" in s and "RAG primer:" in u)
+    for topic in ("chunking strategies", "embedding model choice", "evaluation metrics"):
+        assert f"### RAG primer: {topic}" in writer_prompt
+
+
+def test_single_subtopic_does_not_split():
+    issue, _, _, fake = run_crew("Small", TemplateLLM(), description="Subtopics:\n- only one")
+    assert issue["status"] == "done"
+    assert not [i for i in fake.issues.values() if i["parentId"]]

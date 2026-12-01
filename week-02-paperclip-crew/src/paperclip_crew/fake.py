@@ -28,11 +28,13 @@ class FakePaperclip:
         self._server: ThreadingHTTPServer | None = None
 
     # -- state helpers ----------------------------------------------------
-    def create_issue(self, title: str, description: str = "", assignee: str | None = None) -> str:
+    def create_issue(self, title: str, description: str = "", assignee: str | None = None,
+                     parent_id: str | None = None) -> str:
         iid = f"issue-{next(self._ids)}"
         self.issues[iid] = {
             "id": iid, "title": title, "description": description, "status": "todo",
             "assigneeAgentId": self.by_short.get(assignee, assignee), "checkedOutBy": None,
+            "parentId": parent_id,
         }
         self.comments[iid] = []
         return iid
@@ -46,7 +48,17 @@ class FakePaperclip:
             self.requests.append((method, path, body))
             if not headers.get("Authorization", "").startswith("Bearer "):
                 return 401, {"error": "missing api key"}
+            path, _, query = path.partition("?")
             parts = path.strip("/").split("/")  # api issues {id} [action]
+            if parts[:2] == ["api", "companies"] and len(parts) == 4 and parts[3] == "issues":
+                if method == "POST":
+                    iid = self.create_issue(body["title"], body.get("description", ""),
+                                            body.get("assigneeAgentId"), body.get("parentId"))
+                    return 201, self.issues[iid]
+                if method == "GET":
+                    params = dict(p.split("=", 1) for p in query.split("&") if "=" in p)
+                    parents = set(params.get("parentIds", "").split(","))
+                    return 200, [i for i in self.issues.values() if i["parentId"] in parents]
             if len(parts) < 3 or parts[:2] != ["api", "issues"] or parts[2] not in self.issues:
                 return 404, {"error": "not found"}
             iid = parts[2]
@@ -93,10 +105,21 @@ class FakePaperclip:
                     body["assigneeAgentId"] = self.by_short.get(body["assigneeAgentId"], body["assigneeAgentId"])
                 issue.update(body)
                 issue["checkedOutBy"] = None  # hand-off releases the claim
+                self._wake_parent_if_children_done(issue)
                 if comment:
                     self.comments[iid].append({"id": f"c{next(self._ids)}", "body": comment})
                 return 200, issue
             return 405, {"error": "method not allowed"}
+
+    def _wake_parent_if_children_done(self, issue: dict) -> None:
+        """Mimic Paperclip's ``issue_children_completed`` wake for a blocked parent."""
+        parent = self.issues.get(issue.get("parentId") or "")
+        if not parent or parent["status"] != "blocked":
+            return
+        kids = [i for i in self.issues.values() if i["parentId"] == parent["id"]]
+        if kids and all(k["status"] == "done" for k in kids):
+            parent["status"] = "todo"
+            parent["wakeReason"] = "issue_children_completed"
 
     # -- server -----------------------------------------------------------
     def serve(self) -> str:

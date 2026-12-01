@@ -33,11 +33,27 @@ On a heartbeat Paperclip runs `paperclip-crew --role <role>` with
 The review loop is bounded: after `CREW_MAX_REVISIONS` rejections (or an
 unparseable verdict) the task goes to `blocked` with a note for a human.
 
+## Big tasks: fan out, then merge
+
+If a task's description has a `Subtopics:` list with two or more bullets, the
+researcher doesn't research it directly. It creates one child issue per
+subtopic (`POST /api/companies/{id}/issues` with `parentId`), assigns each to
+itself, and parks the parent as `blocked` on the writer. Each child ends with
+its own `research` document and `done`. When the last child finishes,
+Paperclip wakes the parent (`issue_children_completed`), and the writer merges
+every child's notes into one draft before the normal review loop.
+
+```
+parent ──► researcher ──split──► child 1 ─┐
+                                 child 2 ─┼─► (all done) ──► writer ──► reviewer ──► done
+                                 child 3 ─┘
+```
+
 ## Run it
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                              # 14 tests, all offline
+pytest -q                              # 17 tests, all offline
 python -m paperclip_crew.simulate      # full crew against a local fake Paperclip
 ```
 
