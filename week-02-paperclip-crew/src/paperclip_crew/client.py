@@ -76,6 +76,9 @@ class PaperclipClient:
         out = self._request("GET", f"/api/companies/{company_id}/issues?parentIds={parent_id}&view=rows")
         return out if isinstance(out, list) else out.get("issues", [])
 
+    def report_cost(self, company_id: str, **event: Any) -> dict:
+        return self._request("POST", f"/api/companies/{company_id}/cost-events", event)
+
     # -- documents --------------------------------------------------------
     def get_document(self, issue_id: str, key: str) -> dict | None:
         try:

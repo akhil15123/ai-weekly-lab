@@ -30,6 +30,13 @@ On a heartbeat Paperclip runs `paperclip-crew --role <role>` with
    comment, set the status, and reassign to the next role. Paperclip then
    wakes the new assignee.
 
+After every model call the agent reports token usage to Paperclip's cost
+ledger (`POST /api/companies/{id}/cost-events`), so per-agent spend shows up
+in Paperclip's budgets. Set `CREW_PRICE_IN_CENTS_PER_MTOK` and
+`CREW_PRICE_OUT_CENTS_PER_MTOK` to bill a metered API; left at 0 (local
+models) usage is still recorded with a cost of 0. A failed report is logged
+and never fails the heartbeat.
+
 The review loop is bounded: after `CREW_MAX_REVISIONS` rejections (or an
 unparseable verdict) the task goes to `blocked` with a note for a human.
 
@@ -53,7 +60,7 @@ parent ──► researcher ──split──► child 1 ─┐
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                              # 17 tests, all offline
+pytest -q                              # 26 tests, all offline
 python -m paperclip_crew.simulate      # full crew against a local fake Paperclip
 ```
 

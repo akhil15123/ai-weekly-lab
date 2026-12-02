@@ -22,6 +22,7 @@ class FakePaperclip:
         self.issues: dict[str, dict] = {}
         self.comments: dict[str, list[dict]] = {}
         self.documents: dict[tuple[str, str], dict] = {}
+        self.cost_events: list[dict] = []
         self.requests: list[tuple[str, str, dict]] = []
         self._ids = itertools.count(1)
         self._lock = threading.Lock()
@@ -50,6 +51,14 @@ class FakePaperclip:
                 return 401, {"error": "missing api key"}
             path, _, query = path.partition("?")
             parts = path.strip("/").split("/")  # api issues {id} [action]
+            if parts[:2] == ["api", "companies"] and len(parts) == 4 and parts[3] == "cost-events":
+                if method != "POST":
+                    return 405, {"error": "method not allowed"}
+                missing = [k for k in ("agentId", "occurredAt") if k not in body]
+                if missing:
+                    return 400, {"error": f"missing {missing}"}
+                self.cost_events.append(dict(body, companyId=parts[2]))
+                return 201, self.cost_events[-1]
             if parts[:2] == ["api", "companies"] and len(parts) == 4 and parts[3] == "issues":
                 if method == "POST":
                     iid = self.create_issue(body["title"], body.get("description", ""),

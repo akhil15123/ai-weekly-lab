@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 
 from .client import Conflict
 from .llm import LLM
@@ -33,6 +35,9 @@ class RunContext:
     max_revisions: int = 2
     company_id: str | None = None
     min_subtopics: int = 2
+    # Prices in US cents per million tokens; 0 means "don't bill" (local models).
+    price_in_cents_per_mtok: float = 0.0
+    price_out_cents_per_mtok: float = 0.0
 
     @classmethod
     def from_env(cls, env: dict | None = None) -> "RunContext":
@@ -47,6 +52,8 @@ class RunContext:
             agents=agents,
             max_revisions=int(env.get("CREW_MAX_REVISIONS", "2")),
             company_id=env.get("PAPERCLIP_COMPANY_ID"),
+            price_in_cents_per_mtok=float(env.get("CREW_PRICE_IN_CENTS_PER_MTOK", "0")),
+            price_out_cents_per_mtok=float(env.get("CREW_PRICE_OUT_CENTS_PER_MTOK", "0")),
         )
 
 
@@ -105,6 +112,34 @@ def _children_research(ctx: RunContext, client) -> str | None:
     return "\n\n".join(parts) or None
 
 
+def report_usage(ctx: RunContext, client, llm) -> dict | None:
+    """Send this heartbeat's token usage to Paperclip's cost ledger.
+
+    Best effort: a failed report is logged, never allowed to fail the work.
+    """
+    usage = getattr(llm, "last_usage", None)
+    if usage is None or not ctx.company_id:
+        return None
+    cents = (usage.input_tokens * ctx.price_in_cents_per_mtok
+             + usage.output_tokens * ctx.price_out_cents_per_mtok) / 1_000_000
+    billed = ctx.price_in_cents_per_mtok > 0 or ctx.price_out_cents_per_mtok > 0
+    event = {
+        "agentId": ctx.agent_id,
+        "provider": usage.provider,
+        "model": usage.model,
+        "inputTokens": usage.input_tokens,
+        "outputTokens": usage.output_tokens,
+        "costCents": round(cents),
+        "billingType": "metered_api" if billed else "fixed",
+        "occurredAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+    try:
+        return client.report_cost(ctx.company_id, **event)
+    except Exception as exc:  # noqa: BLE001 - reporting must never break the heartbeat
+        print(f"warning: cost report failed: {exc}", file=sys.stderr)
+        return None
+
+
 def build_prompt(issue: dict, comments: list[dict], research: str | None = None) -> str:
     lines = [f"Task: {issue.get('title', '').strip()}"]
     if issue.get("description"):
@@ -149,6 +184,7 @@ def run_once(role: str, ctx: RunContext, client, llm: LLM) -> str:
         research_doc = client.get_document(ctx.task_id, RESEARCH_DOC)
         research = research_doc.get("body") if research_doc else _children_research(ctx, client)
     output = llm.complete(ROLES[role].system_prompt, build_prompt(issue, comments, research)).strip()
+    report_usage(ctx, client, llm)
 
     revisions = count_revisions(comments)
     hand = next_step(role, output, revisions, ctx.max_revisions, ctx.agents)

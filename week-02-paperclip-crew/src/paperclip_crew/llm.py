@@ -11,10 +11,28 @@ import json
 import os
 import re
 import urllib.request
+from dataclasses import dataclass
 from typing import Protocol
 
 
+@dataclass(frozen=True)
+class Usage:
+    provider: str
+    model: str
+    input_tokens: int
+    output_tokens: int
+
+
+def estimate_tokens(text: str) -> int:
+    """Rough token count (~4 chars per token) for backends that report none."""
+    return max(1, (len(text) + 3) // 4) if text else 0
+
+
 class LLM(Protocol):
+    """``complete`` returns text and leaves token usage of that call on ``last_usage``."""
+
+    last_usage: Usage | None
+
     def complete(self, system: str, user: str) -> str: ...
 
 
@@ -29,6 +47,7 @@ class TemplateLLM:
     def __init__(self, reject_first: bool = False):
         self.reject_first = reject_first
         self._reviews = 0
+        self.last_usage: Usage | None = None
 
     @staticmethod
     def _topic(user: str) -> str:
@@ -36,6 +55,11 @@ class TemplateLLM:
         return m.group(1).strip() if m else "the task"
 
     def complete(self, system: str, user: str) -> str:
+        out = self._complete(system, user)
+        self.last_usage = Usage("local", "template", estimate_tokens(system + user), estimate_tokens(out))
+        return out
+
+    def _complete(self, system: str, user: str) -> str:
         topic = self._topic(user)
         if "ROLE: researcher" in system:
             return (
@@ -68,6 +92,8 @@ class OpenAICompatibleLLM:
         self.model = model or os.environ.get("CREW_LLM_MODEL", "default")
         self.api_key = api_key or os.environ.get("CREW_LLM_API_KEY", "")
         self.timeout = timeout
+        self.provider = os.environ.get("CREW_LLM_PROVIDER", "openai_compatible")
+        self.last_usage: Usage | None = None
 
     def complete(self, system: str, user: str) -> str:
         body = {
@@ -83,7 +109,15 @@ class OpenAICompatibleLLM:
         )
         with urllib.request.urlopen(req, timeout=self.timeout) as resp:
             data = json.loads(resp.read())
-        return data["choices"][0]["message"]["content"]
+        text = data["choices"][0]["message"]["content"]
+        usage = data.get("usage") or {}
+        self.last_usage = Usage(
+            self.provider,
+            data.get("model", self.model),
+            int(usage.get("prompt_tokens") or estimate_tokens(system + user)),
+            int(usage.get("completion_tokens") or estimate_tokens(text)),
+        )
+        return text
 
 
 def llm_from_env() -> LLM:
