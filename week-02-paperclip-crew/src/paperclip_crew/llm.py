@@ -78,8 +78,12 @@ class TemplateLLM:
         if "ROLE: reviewer" in system:
             self._reviews += 1
             if self.reject_first and self._reviews == 1:
-                return "VERDICT: REVISE\nThe draft needs a concrete example, not a placeholder."
-            return "VERDICT: APPROVE\nClear, scoped and grounded in the research notes."
+                return json.dumps({
+                    "scores": {"accuracy": 4, "coverage": 3, "clarity": 4, "grounding": 4},
+                    "feedback": {"coverage": "Needs a concrete example, not a placeholder."},
+                })
+            return json.dumps({"scores": {"accuracy": 4, "coverage": 4, "clarity": 5, "grounding": 4},
+                               "feedback": {}})
         return "OK"
 
 

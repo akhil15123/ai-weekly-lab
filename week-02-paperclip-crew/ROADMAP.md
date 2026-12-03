@@ -7,7 +7,7 @@
 - [x] Store research notes in a versioned issue document (`research` key) instead of a comment
 - [x] Split big tasks: researcher creates child issues and the writer merges results
 - [x] Token/cost reporting per heartbeat back to Paperclip's costs API
-- [ ] Reviewer rubric scoring (JSON) with per-criterion feedback
+- [x] Reviewer rubric scoring (JSON) with per-criterion feedback
 - [ ] Tool use for the researcher (web search / local docs retrieval)
 - [ ] Bootstrap script that creates the three agents through the Paperclip API
 - [ ] Smoke test against a real Paperclip instance in CI (docker)

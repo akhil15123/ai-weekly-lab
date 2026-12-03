@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from .client import Conflict
 from .llm import LLM
 from .roles import ROLES, next_step
+from .rubric import parse_review
 
 COMMENT_TAG = "<!-- crew:{role} -->"
 RESEARCH_DOC = "research"
@@ -38,6 +39,7 @@ class RunContext:
     # Prices in US cents per million tokens; 0 means "don't bill" (local models).
     price_in_cents_per_mtok: float = 0.0
     price_out_cents_per_mtok: float = 0.0
+    pass_score: int = 4
 
     @classmethod
     def from_env(cls, env: dict | None = None) -> "RunContext":
@@ -54,6 +56,7 @@ class RunContext:
             company_id=env.get("PAPERCLIP_COMPANY_ID"),
             price_in_cents_per_mtok=float(env.get("CREW_PRICE_IN_CENTS_PER_MTOK", "0")),
             price_out_cents_per_mtok=float(env.get("CREW_PRICE_OUT_CENTS_PER_MTOK", "0")),
+            pass_score=int(env.get("CREW_PASS_SCORE", "4")),
         )
 
 
@@ -155,7 +158,7 @@ def build_prompt(issue: dict, comments: list[dict], research: str | None = None)
 
 def count_revisions(comments: list[dict]) -> int:
     tag = COMMENT_TAG.format(role="reviewer")
-    return sum(1 for c in comments if tag in c.get("body", "") and "VERDICT: REVISE" in c.get("body", ""))
+    return sum(1 for c in comments if tag in c.get("body", "") and "VERDICT: REVISE" in c.get("body", "").upper())
 
 
 def run_once(role: str, ctx: RunContext, client, llm: LLM) -> str:
@@ -187,6 +190,8 @@ def run_once(role: str, ctx: RunContext, client, llm: LLM) -> str:
     report_usage(ctx, client, llm)
 
     revisions = count_revisions(comments)
+    if role == "reviewer" and (review := parse_review(output)) is not None:
+        output = review.to_markdown(ctx.pass_score)  # computed verdict + readable table
     hand = next_step(role, output, revisions, ctx.max_revisions, ctx.agents)
     if role == "researcher" and is_child:
         hand = type(hand)("done", None)  # a research subtask ends with its notes

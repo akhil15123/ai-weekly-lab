@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from .rubric import parse_review, rubric_prompt
+
 
 @dataclass(frozen=True)
 class Role:
@@ -29,8 +31,7 @@ ROLES: dict[str, Role] = {
     ),
     "reviewer": Role(
         "reviewer",
-        "ROLE: reviewer\nYou check the latest draft against the task. Start your reply with exactly "
-        "'VERDICT: APPROVE' or 'VERDICT: REVISE', then give specific reasons.",
+        "ROLE: reviewer\nYou check the latest draft against the task.\n" + rubric_prompt(),
     ),
 }
 
@@ -41,7 +42,11 @@ class Handoff:
     assignee: str | None  # agent shortname, or None to leave unassigned
 
 
-def parse_verdict(text: str) -> str:
+def parse_verdict(text: str, pass_score: int = 4) -> str:
+    """Rubric JSON wins; a plain 'VERDICT: ...' first line is the fallback."""
+    review = parse_review(text)
+    if review is not None:
+        return review.verdict(pass_score)
     first = text.strip().splitlines()[0].upper() if text.strip() else ""
     if "APPROVE" in first:
         return "approve"

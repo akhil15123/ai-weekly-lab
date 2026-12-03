@@ -37,6 +37,14 @@ in Paperclip's budgets. Set `CREW_PRICE_IN_CENTS_PER_MTOK` and
 models) usage is still recorded with a cost of 0. A failed report is logged
 and never fails the heartbeat.
 
+**Rubric review.** The reviewer scores the draft 1-5 on accuracy, coverage,
+clarity and grounding as JSON, with feedback per weak criterion. The verdict
+is computed, not taken from the model: every criterion must reach
+`CREW_PASS_SCORE` (default 4), so a reviewer that writes "approve" next to a
+2/5 still sends the draft back. The comment shows a score table the writer
+works from. A plain `VERDICT: APPROVE|REVISE` line is still accepted as a
+fallback.
+
 The review loop is bounded: after `CREW_MAX_REVISIONS` rejections (or an
 unparseable verdict) the task goes to `blocked` with a note for a human.
 
@@ -60,7 +68,7 @@ parent ──► researcher ──split──► child 1 ─┐
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                              # 26 tests, all offline
+pytest -q                              # 35 tests, all offline
 python -m paperclip_crew.simulate      # full crew against a local fake Paperclip
 ```
 
@@ -91,6 +99,7 @@ set `CREW_RESEARCHER_AGENT`, `CREW_WRITER_AGENT`, `CREW_REVIEWER_AGENT`.
 src/paperclip_crew/
   client.py    stdlib REST client (checkout, comments, documents, PATCH)
   roles.py     role prompts + hand-off state machine
+  rubric.py    reviewer rubric: JSON scores -> computed verdict
   agent.py     one heartbeat: claim -> read -> think -> hand off
   llm.py       offline TemplateLLM + OpenAI-compatible client
   fake.py      local fake Paperclip API server for tests/demo
