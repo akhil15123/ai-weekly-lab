@@ -40,6 +40,8 @@ class RunContext:
     price_in_cents_per_mtok: float = 0.0
     price_out_cents_per_mtok: float = 0.0
     pass_score: int = 4
+    docs_dir: str | None = None
+    docs_k: int = 4
 
     @classmethod
     def from_env(cls, env: dict | None = None) -> "RunContext":
@@ -57,6 +59,8 @@ class RunContext:
             price_in_cents_per_mtok=float(env.get("CREW_PRICE_IN_CENTS_PER_MTOK", "0")),
             price_out_cents_per_mtok=float(env.get("CREW_PRICE_OUT_CENTS_PER_MTOK", "0")),
             pass_score=int(env.get("CREW_PASS_SCORE", "4")),
+            docs_dir=env.get("CREW_DOCS_DIR") or None,
+            docs_k=int(env.get("CREW_DOCS_K", "4")),
         )
 
 
@@ -143,10 +147,25 @@ def report_usage(ctx: RunContext, client, llm) -> dict | None:
         return None
 
 
-def build_prompt(issue: dict, comments: list[dict], research: str | None = None) -> str:
+def retrieve_context(ctx: RunContext, issue: dict) -> list:
+    """Top passages from the local docs folder for this task, if configured."""
+    if not ctx.docs_dir:
+        return []
+    from .retrieval import DocsIndex
+
+    query = f"{issue.get('title', '')} {issue.get('description') or ''}"
+    return DocsIndex.from_dir(ctx.docs_dir).search(query, k=ctx.docs_k)
+
+
+def build_prompt(issue: dict, comments: list[dict], research: str | None = None,
+                 passages: list | None = None) -> str:
     lines = [f"Task: {issue.get('title', '').strip()}"]
     if issue.get("description"):
         lines += ["", issue["description"].strip()]
+    if passages:
+        from .retrieval import format_passages
+
+        lines += ["", "Reference passages (cite as [path#chunk]):", format_passages(passages)]
     if research:
         lines += ["", f"Research notes (document '{RESEARCH_DOC}'):", research.strip()]
     if comments:
@@ -186,7 +205,10 @@ def run_once(role: str, ctx: RunContext, client, llm: LLM) -> str:
     if role != "researcher":
         research_doc = client.get_document(ctx.task_id, RESEARCH_DOC)
         research = research_doc.get("body") if research_doc else _children_research(ctx, client)
-    output = llm.complete(ROLES[role].system_prompt, build_prompt(issue, comments, research)).strip()
+    passages = retrieve_context(ctx, issue) if role == "researcher" else []
+    output = llm.complete(ROLES[role].system_prompt, build_prompt(issue, comments, research, passages)).strip()
+    if passages:
+        output += "\n\nSources:\n" + "\n".join(f"- [{p.cite}]" for p in passages)
     report_usage(ctx, client, llm)
 
     revisions = count_revisions(comments)

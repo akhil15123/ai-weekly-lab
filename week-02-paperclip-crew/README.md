@@ -37,6 +37,12 @@ in Paperclip's budgets. Set `CREW_PRICE_IN_CENTS_PER_MTOK` and
 models) usage is still recorded with a cost of 0. A failed report is logged
 and never fails the heartbeat.
 
+**Grounded research.** Set `CREW_DOCS_DIR` to a folder of `.md`/`.txt`
+files and the researcher retrieves the top `CREW_DOCS_K` (default 4)
+paragraph passages for the task with BM25, quotes them in its prompt as
+`[path#chunk]`, and appends a Sources list to its notes. The reviewer's
+`grounding` criterion then has something concrete to check against.
+
 **Rubric review.** The reviewer scores the draft 1-5 on accuracy, coverage,
 clarity and grounding as JSON, with feedback per weak criterion. The verdict
 is computed, not taken from the model: every criterion must reach
@@ -68,7 +74,7 @@ parent ──► researcher ──split──► child 1 ─┐
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                              # 35 tests, all offline
+pytest -q                              # 41 tests, all offline
 python -m paperclip_crew.simulate      # full crew against a local fake Paperclip
 ```
 
@@ -100,6 +106,7 @@ src/paperclip_crew/
   client.py    stdlib REST client (checkout, comments, documents, PATCH)
   roles.py     role prompts + hand-off state machine
   rubric.py    reviewer rubric: JSON scores -> computed verdict
+  retrieval.py BM25 over a local docs folder for the researcher
   agent.py     one heartbeat: claim -> read -> think -> hand off
   llm.py       offline TemplateLLM + OpenAI-compatible client
   fake.py      local fake Paperclip API server for tests/demo
