@@ -14,6 +14,11 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
+# Mirrors AGENT_ROLES in Paperclip's packages/shared/src/constants.ts
+AGENT_ROLES = {"ceo", "cto", "cmo", "cfo", "security", "engineer", "designer", "pm", "qa", "devops",
+               "researcher", "general"}
+
+
 class FakePaperclip:
     def __init__(self, agents: dict[str, str]):
         """``agents`` maps agent id -> shortname."""
@@ -23,6 +28,7 @@ class FakePaperclip:
         self.comments: dict[str, list[dict]] = {}
         self.documents: dict[tuple[str, str], dict] = {}
         self.cost_events: list[dict] = []
+        self.company_agents: list[dict] = []
         self.requests: list[tuple[str, str, dict]] = []
         self._ids = itertools.count(1)
         self._lock = threading.Lock()
@@ -51,6 +57,15 @@ class FakePaperclip:
                 return 401, {"error": "missing api key"}
             path, _, query = path.partition("?")
             parts = path.strip("/").split("/")  # api issues {id} [action]
+            if parts[:2] == ["api", "companies"] and len(parts) == 4 and parts[3] == "agents":
+                if method == "GET":
+                    return 200, self.company_agents
+                if method == "POST":
+                    if body.get("role") not in AGENT_ROLES:
+                        return 422, {"error": f"invalid role {body.get('role')!r}"}
+                    agent = dict(body, id=f"agent-{next(self._ids)}", urlKey=body["name"].strip().lower())
+                    self.company_agents.append(agent)
+                    return 201, agent
             if parts[:2] == ["api", "companies"] and len(parts) == 4 and parts[3] == "cost-events":
                 if method != "POST":
                     return 405, {"error": "method not allowed"}

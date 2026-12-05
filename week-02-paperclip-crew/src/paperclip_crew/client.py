@@ -76,6 +76,14 @@ class PaperclipClient:
         out = self._request("GET", f"/api/companies/{company_id}/issues?parentIds={parent_id}&view=rows")
         return out if isinstance(out, list) else out.get("issues", [])
 
+    # -- agents -----------------------------------------------------------
+    def list_agents(self, company_id: str) -> list[dict]:
+        out = self._request("GET", f"/api/companies/{company_id}/agents")
+        return out if isinstance(out, list) else out.get("agents", [])
+
+    def create_agent(self, company_id: str, **spec: Any) -> dict:
+        return self._request("POST", f"/api/companies/{company_id}/agents", spec)
+
     def report_cost(self, company_id: str, **event: Any) -> dict:
         return self._request("POST", f"/api/companies/{company_id}/cost-events", event)
 

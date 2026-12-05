@@ -8,6 +8,17 @@ from .roles import ROLES
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] == "bootstrap":
+        from .bootstrap import DEFAULT_MANIFEST, run
+
+        p = argparse.ArgumentParser(prog="paperclip-crew bootstrap")
+        p.add_argument("--company-id", required=True)
+        p.add_argument("--api-url", default="http://localhost:3100")
+        p.add_argument("--manifest", default=str(DEFAULT_MANIFEST))
+        p.add_argument("--dry-run", action="store_true")
+        return run(p.parse_args(argv[1:]))
+
     parser = argparse.ArgumentParser(prog="paperclip-crew")
     parser.add_argument("--role", required=True, choices=sorted(ROLES))
     args = parser.parse_args(argv)

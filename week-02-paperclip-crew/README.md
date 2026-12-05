@@ -74,7 +74,7 @@ parent ──► researcher ──split──► child 1 ─┐
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                              # 41 tests, all offline
+pytest -q                              # 47 tests, all offline
 python -m paperclip_crew.simulate      # full crew against a local fake Paperclip
 ```
 
@@ -95,9 +95,17 @@ npx paperclipai@latest onboard --yes   # Paperclip UI/API on :3100
 pip install -e .                        # puts paperclip-crew on PATH
 ```
 
-Create the three agents from [`company/crew-agents.json`](company/crew-agents.json),
-then create an issue assigned to `researcher`. If your agent shortnames differ,
-set `CREW_RESEARCHER_AGENT`, `CREW_WRITER_AGENT`, `CREW_REVIEWER_AGENT`.
+Create the three agents (idempotent, safe to re-run):
+
+```bash
+paperclip-crew bootstrap --company-id <your-company-id> --dry-run   # preview
+paperclip-crew bootstrap --company-id <your-company-id>
+```
+
+It reads [`company/crew-agents.json`](company/crew-agents.json), skips agents
+that already exist by name, and prints the `CREW_*_AGENT` values to export if
+Paperclip gave the agents different shortnames. Then create an issue
+assigned to the Researcher.
 
 ## Layout
 
@@ -107,6 +115,7 @@ src/paperclip_crew/
   roles.py     role prompts + hand-off state machine
   rubric.py    reviewer rubric: JSON scores -> computed verdict
   retrieval.py BM25 over a local docs folder for the researcher
+  bootstrap.py create the crew's agents in a company from the manifest
   agent.py     one heartbeat: claim -> read -> think -> hand off
   llm.py       offline TemplateLLM + OpenAI-compatible client
   fake.py      local fake Paperclip API server for tests/demo

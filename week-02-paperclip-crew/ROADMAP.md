@@ -10,6 +10,6 @@
 - [x] Reviewer rubric scoring (JSON) with per-criterion feedback
 - [x] Tool use for the researcher: local docs retrieval (BM25, cited passages)
 - [ ] Web search tool for the researcher (pluggable provider)
-- [ ] Bootstrap script that creates the three agents through the Paperclip API
+- [x] Bootstrap script that creates the three agents through the Paperclip API
 - [ ] Smoke test against a real Paperclip instance in CI (docker)
 - [ ] Eval: compare 1-agent vs 3-agent output quality on a small task set
