@@ -43,6 +43,13 @@ paragraph passages for the task with BM25, quotes them in its prompt as
 `[path#chunk]`, and appends a Sources list to its notes. The reviewer's
 `grounding` criterion then has something concrete to check against.
 
+**Web search.** Set `CREW_SEARCH_URL` to a self-hosted
+[SearXNG](https://github.com/searxng/searxng) instance (JSON output enabled)
+and the researcher adds the top `CREW_SEARCH_K` (default 3) web results after
+the local passages, cited by URL. No API key needed. Providers are pluggable:
+anything with `search(query, k) -> list[Passage]` works. A failed search is
+logged and skipped, never fatal.
+
 **Rubric review.** The reviewer scores the draft 1-5 on accuracy, coverage,
 clarity and grounding as JSON, with feedback per weak criterion. The verdict
 is computed, not taken from the model: every criterion must reach
@@ -74,7 +81,7 @@ parent ──► researcher ──split──► child 1 ─┐
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                              # 47 tests, all offline
+pytest -q                              # 52 tests, all offline
 python -m paperclip_crew.simulate      # full crew against a local fake Paperclip
 ```
 
@@ -115,6 +122,7 @@ src/paperclip_crew/
   roles.py     role prompts + hand-off state machine
   rubric.py    reviewer rubric: JSON scores -> computed verdict
   retrieval.py BM25 over a local docs folder for the researcher
+  search.py    pluggable web search (SearXNG provider)
   bootstrap.py create the crew's agents in a company from the manifest
   agent.py     one heartbeat: claim -> read -> think -> hand off
   llm.py       offline TemplateLLM + OpenAI-compatible client

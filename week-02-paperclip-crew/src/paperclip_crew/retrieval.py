@@ -31,10 +31,11 @@ class Passage:
     chunk: int
     text: str
     score: float = 0.0
+    label: str | None = None  # overrides the default path#chunk citation (e.g. a URL)
 
     @property
     def cite(self) -> str:
-        return f"{self.source}#{self.chunk}"
+        return self.label or f"{self.source}#{self.chunk}"
 
 
 class DocsIndex:

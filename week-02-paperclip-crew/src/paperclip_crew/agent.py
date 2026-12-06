@@ -42,6 +42,8 @@ class RunContext:
     pass_score: int = 4
     docs_dir: str | None = None
     docs_k: int = 4
+    search: object | None = None  # a search.SearchProvider
+    search_k: int = 3
 
     @classmethod
     def from_env(cls, env: dict | None = None) -> "RunContext":
@@ -61,6 +63,8 @@ class RunContext:
             pass_score=int(env.get("CREW_PASS_SCORE", "4")),
             docs_dir=env.get("CREW_DOCS_DIR") or None,
             docs_k=int(env.get("CREW_DOCS_K", "4")),
+            search=_search_from_env(env),
+            search_k=int(env.get("CREW_SEARCH_K", "3")),
         )
 
 
@@ -147,14 +151,26 @@ def report_usage(ctx: RunContext, client, llm) -> dict | None:
         return None
 
 
-def retrieve_context(ctx: RunContext, issue: dict) -> list:
-    """Top passages from the local docs folder for this task, if configured."""
-    if not ctx.docs_dir:
-        return []
-    from .retrieval import DocsIndex
+def _search_from_env(env: dict):
+    from .search import provider_from_env
 
-    query = f"{issue.get('title', '')} {issue.get('description') or ''}"
-    return DocsIndex.from_dir(ctx.docs_dir).search(query, k=ctx.docs_k)
+    return provider_from_env(env)
+
+
+def retrieve_context(ctx: RunContext, issue: dict) -> list:
+    """Local docs passages first, then web results, each only if configured."""
+    query = f"{issue.get('title', '')} {issue.get('description') or ''}".strip()
+    passages = []
+    if ctx.docs_dir:
+        from .retrieval import DocsIndex
+
+        passages += DocsIndex.from_dir(ctx.docs_dir).search(query, k=ctx.docs_k)
+    if ctx.search is not None:
+        from .search import safe_search
+
+        # Web engines do better with the short title than the full brief.
+        passages += safe_search(ctx.search, issue.get("title", "").strip() or query, ctx.search_k)
+    return passages
 
 
 def build_prompt(issue: dict, comments: list[dict], research: str | None = None,
