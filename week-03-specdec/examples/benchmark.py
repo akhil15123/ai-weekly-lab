@@ -1,0 +1,35 @@
+"""Gamma sweep: acceptance rate and target passes saved, draft vs target n-gram sizes.
+
+Run: python examples/benchmark.py
+"""
+
+import numpy as np
+
+from specdec import CharVocab, NGramLM, SpecStats, speculative_sample
+from specdec.corpus import CORPUS
+from specdec.speculative import expected_tokens_per_pass
+
+N_TOKENS = 2000
+
+
+def main():
+    v = CharVocab(CORPUS)
+    ids = v.encode(CORPUS)
+    target = NGramLM(ids, len(v), n=6, k=0.001)
+    prefix = v.encode("the large model ")
+    print(f"target: 6-gram, vocab {len(v)}, generating {N_TOKENS} tokens\n")
+    print(f"{'draft':>7} {'gamma':>5} {'accept':>7} {'tok/pass':>9} {'predicted':>9} {'target passes':>14}")
+    for dn in (1, 2, 3, 4):
+        draft = NGramLM(ids, len(v), n=dn, k=0.001)
+        for gamma in (1, 2, 4, 8):
+            st = SpecStats()
+            speculative_sample(target, draft, prefix, N_TOKENS, gamma, np.random.default_rng(0), st)
+            pred = expected_tokens_per_pass(st.acceptance_rate, gamma)
+            print(f"{dn:>5}-g {gamma:>5} {st.acceptance_rate:>7.3f} {st.tokens_per_target_pass:>9.2f} "
+                  f"{pred:>9.2f} {st.target_passes:>8} / {N_TOKENS}")
+    sample = speculative_sample(target, NGramLM(ids, len(v), n=3, k=0.001), prefix, 200, 4, np.random.default_rng(1))
+    print("\nsample:", v.decode(prefix + sample))
+
+
+if __name__ == "__main__":
+    main()

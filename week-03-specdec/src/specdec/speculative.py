@@ -1,0 +1,121 @@
+"""Speculative sampling (Leviathan et al. 2023; Chen et al. 2023).
+
+Each round:
+  1. The draft model q proposes ``gamma`` tokens autoregressively (cheap).
+  2. The target model p scores all gamma+1 positions in ONE forward pass.
+  3. Draft token x_i is accepted with probability min(1, p(x_i) / q(x_i)).
+  4. At the first rejection, sample a replacement from norm(max(0, p - q)) and
+     stop the round. If all gamma are accepted, sample one bonus token from p.
+
+The output distribution is exactly the target's, whatever the draft is. A
+good draft only changes speed: more tokens accepted per target pass.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Sequence
+
+import numpy as np
+
+from .sampling import sample_from
+
+
+@dataclass
+class SpecStats:
+    rounds: int = 0
+    proposed: int = 0
+    accepted: int = 0
+    rejected: int = 0
+    generated: int = 0
+    target_passes: int = 0
+    draft_passes: int = 0
+    accepted_per_round: list[int] = field(default_factory=list)
+
+    @property
+    def acceptance_rate(self) -> float:
+        """Per-token acceptance alpha: accepted / (accepted + rejected).
+
+        Draft tokens after a rejection are never checked, so they don't count;
+        this is the alpha used in the expected-speedup formula.
+        """
+        checked = self.accepted + self.rejected
+        return self.accepted / checked if checked else 0.0
+
+    @property
+    def tokens_per_target_pass(self) -> float:
+        return self.generated / self.target_passes if self.target_passes else 0.0
+
+
+def residual(p: np.ndarray, q: np.ndarray) -> np.ndarray:
+    """norm(max(0, p - q)): the distribution to resample from after a rejection."""
+    r = np.maximum(p - q, 0.0)
+    s = r.sum()
+    if s <= 0:  # p == q, so a rejection can't happen; fall back to p for safety
+        return p
+    return r / s
+
+
+def speculative_sample(
+    target,
+    draft,
+    prefix: Sequence[int],
+    n_tokens: int,
+    gamma: int,
+    rng: np.random.Generator,
+    stats: SpecStats | None = None,
+) -> list[int]:
+    if gamma < 1:
+        raise ValueError("gamma must be >= 1")
+    st = stats if stats is not None else SpecStats()
+    out = list(prefix)
+    goal = len(prefix) + n_tokens
+
+    while len(out) < goal:
+        st.rounds += 1
+        k = min(gamma, goal - len(out))
+
+        # 1. draft proposes k tokens
+        ctx = list(out)
+        drafts, qs = [], []
+        for _ in range(k):
+            q = draft.probs(ctx)
+            st.draft_passes += 1
+            x = sample_from(q, rng)
+            drafts.append(x)
+            qs.append(q)
+            ctx.append(x)
+
+        # 2. target scores all k+1 positions in one pass
+        ps = target.probs_batch([out + drafts[:i] for i in range(k + 1)])
+        st.target_passes += 1
+        st.proposed += k
+
+        # 3./4. accept / reject
+        n_acc = 0
+        for i, x in enumerate(drafts):
+            p, q = ps[i], qs[i]
+            if rng.random() < min(1.0, p[x] / q[x]):
+                out.append(x)
+                n_acc += 1
+            else:
+                out.append(sample_from(residual(p, q), rng))
+                st.rejected += 1
+                break
+        else:
+            if len(out) < goal:
+                out.append(sample_from(ps[k], rng))  # bonus token
+
+        st.accepted += n_acc
+        st.accepted_per_round.append(n_acc)
+
+    out = out[:goal]
+    st.generated += len(out) - len(prefix)
+    return out[len(prefix):]
+
+
+def expected_tokens_per_pass(alpha: float, gamma: int) -> float:
+    """Expected tokens per target pass for i.i.d. acceptance rate alpha (paper eq. 1)."""
+    if alpha >= 1:
+        return gamma + 1.0
+    return (1 - alpha ** (gamma + 1)) / (1 - alpha)

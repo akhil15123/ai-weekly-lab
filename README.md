@@ -7,6 +7,7 @@ Each week lives in its own folder with its own README, tests and roadmap.
 |------|---------|---------|
 | 01 | [semcache-llm](https://github.com/akhil15123/semcache-llm) | Semantic caching for LLM calls (separate repo) |
 | 02 | [paperclip-crew](week-02-paperclip-crew) | Researcher/writer/reviewer agent crew on the Paperclip orchestrator |
+| 03 | [specdec](week-03-specdec) | Speculative decoding from scratch, with exactness tests |
 
 ## Layout
 

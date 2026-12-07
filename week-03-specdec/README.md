@@ -1,0 +1,66 @@
+# Week 03: specdec
+
+**Speculative decoding from scratch**, with a test suite that checks the
+algorithm's key claim: the output distribution is *exactly* the target
+model's, no matter how bad the draft model is.
+
+```
+round:  draft q proposes γ tokens ──► target p scores γ+1 positions in ONE pass
+        for each draft token x:  keep with prob min(1, p(x)/q(x))
+        first rejection        →  resample from norm(max(0, p − q)), end round
+        all γ accepted         →  bonus token from p
+```
+
+A good draft only buys speed: more tokens per expensive target pass.
+
+## Why n-gram models?
+
+The algorithm only needs next-token distributions. Character n-gram models
+give exact, cheap ones, so the tests can compute the target's true joint
+distribution over continuations and compare it to speculative samples
+(total-variation distance), instead of eyeballing outputs from a neural net.
+A bigger `n` plays the "large target", a smaller `n` the "small draft".
+
+## Run
+
+```bash
+pip install -e ".[dev]"
+pytest -q                     # 11 tests, incl. exactness checks for γ = 1, 2, 4
+python examples/benchmark.py  # γ sweep over draft sizes
+```
+
+## Results (6-gram target, 2,000 chars)
+
+| draft | γ | acceptance α | tokens / target pass | predicted | target passes |
+|-------|--:|------:|------:|------:|------:|
+| 2-gram | 4 | 0.24 | 1.32 | 1.32 | 1517 |
+| 3-gram | 4 | 0.52 | 1.99 | 2.00 | 1006 |
+| 4-gram | 2 | 0.86 | 2.59 | 2.59 | 773 |
+| 4-gram | 4 | 0.86 | 3.82 | 3.81 | 523 |
+| 4-gram | 8 | 0.87 | 5.57 | 5.55 | 359 |
+
+"Predicted" is the paper's expected tokens per pass, (1 − α^(γ+1)) / (1 − α),
+from the measured α. It tracks the measurement closely. Two lessons:
+
+- **Draft quality dominates.** A 4-gram draft cuts target passes by about 6x
+  at γ = 8; a 2-gram draft barely helps at any γ.
+- **Larger γ pays only when α is high.** With α ≈ 0.5, going from γ = 4 to 8
+  buys nothing, and every extra draft token is wasted draft compute.
+
+## What the tests check
+
+- Speculative samples match the target's exact joint distribution (TV < 0.03
+  over 30k samples) for γ = 1, 2, 4, with a deliberately poor draft.
+- With draft = target, every token is accepted and each pass yields γ + 1 tokens.
+- Greedy (temperature 0) speculative output is identical to greedy target output.
+- One batched target call per round; exact output length when γ exceeds what's left.
+
+## Layout
+
+```
+src/specdec/
+  models.py       char vocab, smoothed n-gram LM, temperature, batched scoring
+  sampling.py     autoregressive baseline
+  speculative.py  speculative sampling, residual distribution, stats, speedup formula
+  corpus.py       small original text corpus
+```
