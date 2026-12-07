@@ -7,6 +7,7 @@ import numpy as np
 
 from specdec import CharVocab, NGramLM, SpecStats, speculative_sample
 from specdec.corpus import CORPUS
+from specdec.cost import optimal_gamma
 from specdec.speculative import expected_tokens_per_pass
 
 N_TOKENS = 2000
@@ -27,6 +28,18 @@ def main():
             pred = expected_tokens_per_pass(st.acceptance_rate, gamma)
             print(f"{dn:>5}-g {gamma:>5} {st.acceptance_rate:>7.3f} {st.tokens_per_target_pass:>9.2f} "
                   f"{pred:>9.2f} {st.target_passes:>8} / {N_TOKENS}")
+    print("\nbest gamma by draft cost (c = draft/target cost per pass):")
+    print(f"{'draft':>7} {'alpha':>6} " + " ".join(f"{'c=' + str(c):>12}" for c in (0.01, 0.05, 0.2)))
+    for dn in (2, 3, 4):
+        draft = NGramLM(ids, len(v), n=dn, k=0.001)
+        st = SpecStats()
+        speculative_sample(target, draft, prefix, N_TOKENS, 4, np.random.default_rng(0), st)
+        a = st.acceptance_rate
+        cells = []
+        for c in (0.01, 0.05, 0.2):
+            g, s = optimal_gamma(a, c)
+            cells.append(f"g={g:<2} {s:4.2f}x" if s > 1 else "  don't  ")
+        print(f"{dn:>5}-g {a:>6.3f} " + " ".join(f"{x:>12}" for x in cells))
     sample = speculative_sample(target, NGramLM(ids, len(v), n=3, k=0.001), prefix, 200, 4, np.random.default_rng(1))
     print("\nsample:", v.decode(prefix + sample))
 

@@ -25,7 +25,7 @@ A bigger `n` plays the "large target", a smaller `n` the "small draft".
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                     # 11 tests, incl. exactness checks for γ = 1, 2, 4
+pytest -q                     # 19 tests, incl. exactness checks for γ = 1, 2, 4
 python examples/benchmark.py  # γ sweep over draft sizes
 ```
 
@@ -47,6 +47,27 @@ from the measured α. It tracks the measurement closely. Two lessons:
 - **Larger γ pays only when α is high.** With α ≈ 0.5, going from γ = 4 to 8
   buys nothing, and every extra draft token is wasted draft compute.
 
+## When does it pay? (cost model)
+
+Counting target passes ignores the draft's own cost. With one target pass
+costing 1 and one draft pass costing `c`:
+
+    speedup(α, γ, c) = (1 − α^(γ+1)) / ((1 − α) · (γ·c + 1))
+
+`specdec.cost.optimal_gamma(α, c)` picks the best γ. Using the measured α of
+each draft against the 6-gram target:
+
+| draft | α | c = 0.01 | c = 0.05 | c = 0.2 |
+|-------|----:|---------|---------|---------|
+| 2-gram | 0.24 | γ=3, 1.28x | γ=1, 1.18x | γ=1, 1.04x |
+| 3-gram | 0.52 | γ=6, 1.94x | γ=3, 1.68x | γ=2, 1.28x |
+| 4-gram | 0.86 | γ=19, 5.86x | γ=11, 3.93x | γ=5, 2.15x |
+
+So the best γ rises with acceptance and falls as the draft gets more
+expensive, and a weak draft that costs 20% of the target is barely worth
+running. `measured_cost(stats, c)` checks the formula on real runs (within
+10% in the tests).
+
 ## What the tests check
 
 - Speculative samples match the target's exact joint distribution (TV < 0.03
@@ -62,5 +83,6 @@ src/specdec/
   models.py       char vocab, smoothed n-gram LM, temperature, batched scoring
   sampling.py     autoregressive baseline
   speculative.py  speculative sampling, residual distribution, stats, speedup formula
+  cost.py         wall-clock speedup model and optimal γ
   corpus.py       small original text corpus
 ```
