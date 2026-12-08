@@ -92,6 +92,26 @@ With no tuning it lands within about 6% of the best fixed γ for each draft,
 and it never picks the γ that makes a weak draft slower than no draft. The
 output stays exact, because the choice of γ only uses tokens already decided.
 
+## Top-k / top-p
+
+`Truncated(model, top_k=..., top_p=...)` filters every distribution a model
+returns. The acceptance rule only ever sees distributions, so wrapping the
+target is all it takes: the output then follows the filtered target exactly
+(tested the same way as the plain case). Filtering the draft too is optional
+and only moves the acceptance rate. 3-gram draft, 6-gram target, γ = 4:
+
+| filtering | α | tokens / target pass |
+|-----------|----:|----:|
+| none | 0.520 | 1.99 |
+| target top-p 0.9 | 0.496 | 1.92 |
+| target and draft top-p 0.9 | 0.511 | 1.95 |
+| target top-k 3 | 0.517 | 1.99 |
+| target and draft top-k 3 | 0.534 | 2.03 |
+
+Filtering only the target costs a little acceptance, because the draft keeps
+proposing tokens the target has cut. Applying the same filter to the draft
+wins that back.
+
 ## What the tests check
 
 - Speculative samples match the target's exact joint distribution (TV < 0.03
@@ -101,13 +121,16 @@ output stays exact, because the choice of γ only uses tokens already decided.
 - One batched target call per round; exact output length when γ exceeds what's left.
 - The adaptive controller's α estimate tracks observed acceptance, γ rises with α
   and stays within its bounds, and bad settings are rejected.
+- Top-k / top-p filtering is correct on hand-checked cases, and speculative
+  output matches the filtered target's exact joint (with or without a filtered
+  draft) and never leaves its support.
 
 ## Layout
 
 ```
 src/specdec/
   models.py       char vocab, smoothed n-gram LM, temperature, batched scoring
-  sampling.py     autoregressive baseline
+  sampling.py     autoregressive baseline, top-k / top-p filtering wrapper
   speculative.py  speculative sampling, residual distribution, stats, speedup formula
   cost.py         wall-clock speedup model and optimal γ
   adaptive.py     draft length that follows a running acceptance estimate
