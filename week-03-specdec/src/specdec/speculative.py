@@ -61,11 +61,14 @@ def speculative_sample(
     draft,
     prefix: Sequence[int],
     n_tokens: int,
-    gamma: int,
+    gamma,
     rng: np.random.Generator,
     stats: SpecStats | None = None,
 ) -> list[int]:
-    if gamma < 1:
+    """``gamma`` is a fixed draft length, or a controller with ``next_gamma()``
+    and ``update(accepted, proposed)`` (see ``specdec.adaptive``)."""
+    controller = gamma if hasattr(gamma, "next_gamma") else None
+    if controller is None and gamma < 1:
         raise ValueError("gamma must be >= 1")
     st = stats if stats is not None else SpecStats()
     out = list(prefix)
@@ -73,7 +76,8 @@ def speculative_sample(
 
     while len(out) < goal:
         st.rounds += 1
-        k = min(gamma, goal - len(out))
+        g = controller.next_gamma() if controller else gamma
+        k = min(g, goal - len(out))
 
         # 1. draft proposes k tokens
         ctx = list(out)
@@ -108,6 +112,9 @@ def speculative_sample(
 
         st.accepted += n_acc
         st.accepted_per_round.append(n_acc)
+        if controller:
+            # Tokens actually checked this round: accepted ones plus the rejected one.
+            controller.update(n_acc, n_acc + (1 if n_acc < k else 0))
 
     out = out[:goal]
     st.generated += len(out) - len(prefix)
