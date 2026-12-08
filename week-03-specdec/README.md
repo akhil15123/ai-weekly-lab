@@ -68,6 +68,30 @@ expensive, and a weak draft that costs 20% of the target is barely worth
 running. `measured_cost(stats, c)` checks the formula on real runs (within
 10% in the tests).
 
+## Adaptive γ
+
+The best γ depends on α, and α moves with the text: boilerplate is easy to
+guess, names and numbers are not. `AdaptiveGamma` keeps an exponential moving
+average of α over the draft tokens the target actually checked, and before
+each round picks γ with `optimal_gamma`. Pass it where γ would go:
+
+```python
+from specdec.adaptive import AdaptiveGamma
+speculative_sample(target, draft, prefix, 2000, AdaptiveGamma(cost_ratio=0.05), rng)
+```
+
+Measured wall-clock speedup at c = 0.05 (6-gram target, 2,000 chars):
+
+| draft | γ=2 | γ=4 | γ=8 | adaptive | mean γ |
+|-------|----:|----:|----:|---------:|-------:|
+| 2-gram | 1.16x | 1.10x | 0.92x | 1.17x | 1.4 |
+| 3-gram | 1.60x | 1.66x | 1.44x | 1.61x | 3.0 |
+| 4-gram | 2.35x | 3.19x | 3.98x | 3.76x | 8.8 |
+
+With no tuning it lands within about 6% of the best fixed γ for each draft,
+and it never picks the γ that makes a weak draft slower than no draft. The
+output stays exact, because the choice of γ only uses tokens already decided.
+
 ## What the tests check
 
 - Speculative samples match the target's exact joint distribution (TV < 0.03
@@ -75,6 +99,8 @@ running. `measured_cost(stats, c)` checks the formula on real runs (within
 - With draft = target, every token is accepted and each pass yields γ + 1 tokens.
 - Greedy (temperature 0) speculative output is identical to greedy target output.
 - One batched target call per round; exact output length when γ exceeds what's left.
+- The adaptive controller's α estimate tracks observed acceptance, γ rises with α
+  and stays within its bounds, and bad settings are rejected.
 
 ## Layout
 
@@ -84,5 +110,6 @@ src/specdec/
   sampling.py     autoregressive baseline
   speculative.py  speculative sampling, residual distribution, stats, speedup formula
   cost.py         wall-clock speedup model and optimal γ
+  adaptive.py     draft length that follows a running acceptance estimate
   corpus.py       small original text corpus
 ```
