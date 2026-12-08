@@ -31,6 +31,8 @@ class SpecStats:
     target_passes: int = 0
     draft_passes: int = 0
     accepted_per_round: list[int] = field(default_factory=list)
+    # (draft token, accepted?) for every draft token the target checked
+    checked: list[tuple[int, bool]] = field(default_factory=list)
 
     @property
     def acceptance_rate(self) -> float:
@@ -102,7 +104,9 @@ def speculative_sample(
             if rng.random() < min(1.0, p[x] / q[x]):
                 out.append(x)
                 n_acc += 1
+                st.checked.append((x, True))
             else:
+                st.checked.append((x, False))
                 out.append(sample_from(residual(p, q), rng))
                 st.rejected += 1
                 break
