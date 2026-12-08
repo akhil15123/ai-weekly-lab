@@ -7,7 +7,8 @@ import numpy as np
 
 from specdec import CharVocab, NGramLM, SpecStats, speculative_sample
 from specdec.corpus import CORPUS
-from specdec.cost import optimal_gamma
+from specdec.adaptive import AdaptiveGamma
+from specdec.cost import measured_cost, optimal_gamma
 from specdec.speculative import expected_tokens_per_pass
 
 N_TOKENS = 2000
@@ -40,6 +41,18 @@ def main():
             g, s = optimal_gamma(a, c)
             cells.append(f"g={g:<2} {s:4.2f}x" if s > 1 else "  don't  ")
         print(f"{dn:>5}-g {a:>6.3f} " + " ".join(f"{x:>12}" for x in cells))
+    print("\nfixed vs adaptive gamma (c=0.05, measured speedup = wall-clock vs autoregressive):")
+    print(f"{'draft':>7} " + " ".join(f"{'g=' + str(g):>7}" for g in (2, 4, 8)) + f" {'adaptive':>9} {'mean g':>7}")
+    for dn in (2, 3, 4):
+        draft = NGramLM(ids, len(v), n=dn, k=0.001)
+        cells = []
+        for g in (2, 4, 8):
+            st = SpecStats()
+            speculative_sample(target, draft, prefix, N_TOKENS, g, np.random.default_rng(0), st)
+            cells.append(f"{measured_cost(st, 0.05).speedup:>6.2f}x")
+        st, ctrl = SpecStats(), AdaptiveGamma(cost_ratio=0.05)
+        speculative_sample(target, draft, prefix, N_TOKENS, ctrl, np.random.default_rng(0), st)
+        print(f"{dn:>5}-g " + " ".join(cells) + f" {measured_cost(st, 0.05).speedup:>8.2f}x {np.mean(ctrl.history):>7.1f}")
     sample = speculative_sample(target, NGramLM(ids, len(v), n=3, k=0.001), prefix, 200, 4, np.random.default_rng(1))
     print("\nsample:", v.decode(prefix + sample))
 
