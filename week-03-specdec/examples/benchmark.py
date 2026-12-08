@@ -8,6 +8,7 @@ import numpy as np
 from specdec import CharVocab, NGramLM, SpecStats, speculative_sample
 from specdec.corpus import CORPUS
 from specdec.adaptive import AdaptiveGamma
+from specdec.analysis import acceptance_by_class, bar_chart
 from specdec.cost import measured_cost, optimal_gamma
 from specdec.speculative import expected_tokens_per_pass
 
@@ -53,6 +54,12 @@ def main():
         st, ctrl = SpecStats(), AdaptiveGamma(cost_ratio=0.05)
         speculative_sample(target, draft, prefix, N_TOKENS, ctrl, np.random.default_rng(0), st)
         print(f"{dn:>5}-g " + " ".join(cells) + f" {measured_cost(st, 0.05).speedup:>8.2f}x {np.mean(ctrl.history):>7.1f}")
+    print("\nacceptance by character class (gamma=4):")
+    for dn in (2, 3, 4):
+        st = SpecStats()
+        speculative_sample(target, NGramLM(ids, len(v), n=dn, k=0.001), prefix, N_TOKENS, 4, np.random.default_rng(0), st)
+        print(f"{dn}-gram draft, overall {st.acceptance_rate:.2f}")
+        print(bar_chart(acceptance_by_class(st.checked, v.chars), 30))
     sample = speculative_sample(target, NGramLM(ids, len(v), n=3, k=0.001), prefix, 200, 4, np.random.default_rng(1))
     print("\nsample:", v.decode(prefix + sample))
 
