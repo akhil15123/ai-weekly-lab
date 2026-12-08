@@ -10,5 +10,5 @@
 - [ ] Tree speculation: verify several draft branches in one target pass
 - [ ] Self-speculation: draft from a truncated target (fewer n-gram orders)
 - [ ] Plug in a small Hugging Face model pair (e.g. distilgpt2 → gpt2) behind the same interface
-- [ ] Plot acceptance rate per token type (spaces, punctuation, letters)
+- [x] Plot acceptance rate per token type (spaces, punctuation, letters)
 - [ ] Notebook walkthrough of the acceptance rule with a 3-token vocab

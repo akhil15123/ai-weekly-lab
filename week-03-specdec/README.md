@@ -112,6 +112,23 @@ Filtering only the target costs a little acceptance, because the draft keeps
 proposing tokens the target has cut. Applying the same filter to the draft
 wins that back.
 
+## Where the draft agrees (acceptance by character class)
+
+`SpecStats.checked` records every draft token the target checked and whether
+it was kept, and `specdec.analysis.acceptance_by_class` groups it into
+spaces, punctuation, digits and letters (γ = 4, 6-gram target):
+
+| draft | overall | space | punctuation | letter |
+|-------|-----:|-----:|-----:|-----:|
+| 2-gram | 0.24 | 0.34 | 0.24 | 0.22 |
+| 3-gram | 0.52 | 0.69 | 0.35 | 0.49 |
+| 4-gram | 0.86 | 0.89 | 0.64 | 0.86 |
+
+The space after a word is the easiest token to guess, because the end of a
+word is clear from its last few letters. Punctuation is the hardest: whether a
+clause ends here depends on context the small draft can't see. The benchmark
+prints these as text bar charts, so no plotting library is needed.
+
 ## What the tests check
 
 - Speculative samples match the target's exact joint distribution (TV < 0.03
@@ -124,6 +141,8 @@ wins that back.
 - Top-k / top-p filtering is correct on hand-checked cases, and speculative
   output matches the filtered target's exact joint (with or without a filtered
   draft) and never leaves its support.
+- The checked-token trace agrees with the accept/reject counters, and
+  per-class counts add up.
 
 ## Layout
 
@@ -134,5 +153,6 @@ src/specdec/
   speculative.py  speculative sampling, residual distribution, stats, speedup formula
   cost.py         wall-clock speedup model and optimal γ
   adaptive.py     draft length that follows a running acceptance estimate
+  analysis.py     acceptance rate by character class, text bar chart
   corpus.py       small original text corpus
 ```
