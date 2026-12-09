@@ -90,3 +90,36 @@ def apply_temperature(p: np.ndarray, temperature: float) -> np.ndarray:
     logits -= logits.max()
     e = np.exp(logits)
     return e / e.sum()
+
+
+class SelfDraft:
+    """A draft carved out of the target itself (self-speculation).
+
+    Real self-speculative decoders skip some of the target's layers to get a
+    cheaper draft with no extra weights. The n-gram version of that is to use
+    the target's own count table with a shorter context: summing the target's
+    counts over the oldest context tokens gives an ``order``-gram model, with
+    nothing new to train or store beyond a smaller view of the same counts.
+    """
+
+    def __init__(self, target: NGramLM, order: int):
+        if not 1 <= order <= target.n:
+            raise ValueError("order must be between 1 and the target's n")
+        self.target = target
+        self.n = order
+        self.k = target.k
+        self.vocab_size = target.vocab_size
+        self.temperature = target.temperature
+        keep = order - 1
+        self.counts: dict[tuple[int, ...], np.ndarray] = {}
+        for ctx, c in target.counts.items():
+            key = ctx[max(0, len(ctx) - keep):] if keep else ()
+            if key in self.counts:
+                self.counts[key] = self.counts[key] + c
+            else:
+                self.counts[key] = c.copy()
+        self.calls = 0
+
+    _raw = NGramLM._raw
+    probs = NGramLM.probs
+    probs_batch = NGramLM.probs_batch
