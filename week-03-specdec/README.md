@@ -129,6 +129,26 @@ word is clear from its last few letters. Punctuation is the hardest: whether a
 clause ends here depends on context the small draft can't see. The benchmark
 prints these as text bar charts, so no plotting library is needed.
 
+## Self-speculation
+
+A separate draft model means extra weights to train, store and keep in sync.
+Self-speculative decoders instead draft with a cheaper slice of the target
+(for transformers, skipping layers). The n-gram analogue is `SelfDraft(target,
+order)`: it sums the target's own count table over the oldest context tokens,
+giving a lower-order model with nothing new to train. It matches a
+separately trained model of the same order exactly (tested), so the
+acceptance rates are the same as above (6-gram target, γ = 4):
+
+| order | α | tokens / target pass | table rows (target: 1,087) |
+|------:|----:|----:|----:|
+| 2 | 0.242 | 1.32 | 30 |
+| 3 | 0.520 | 1.99 | 255 |
+| 4 | 0.864 | 3.82 | 682 |
+| 5 | 0.965 | 4.67 | 940 |
+
+Order 4 is the sweet spot here: most of the target's acceptance for under
+two thirds of its table.
+
 ## What the tests check
 
 - Speculative samples match the target's exact joint distribution (TV < 0.03
@@ -143,12 +163,15 @@ prints these as text bar charts, so no plotting library is needed.
   draft) and never leaves its support.
 - The checked-token trace agrees with the accept/reject counters, and
   per-class counts add up.
+- A self-draft matches a separately trained model of the same order on random
+  contexts, leaves the target untouched, and works as a draft.
 
 ## Layout
 
 ```
 src/specdec/
-  models.py       char vocab, smoothed n-gram LM, temperature, batched scoring
+  models.py       char vocab, smoothed n-gram LM, temperature, batched scoring,
+                  self-speculation draft
   sampling.py     autoregressive baseline, top-k / top-p filtering wrapper
   speculative.py  speculative sampling, residual distribution, stats, speedup formula
   cost.py         wall-clock speedup model and optimal γ
