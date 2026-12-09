@@ -7,6 +7,7 @@ import numpy as np
 
 from specdec import CharVocab, NGramLM, SpecStats, speculative_sample
 from specdec.corpus import CORPUS
+from specdec.models import SelfDraft
 from specdec.adaptive import AdaptiveGamma
 from specdec.analysis import acceptance_by_class, bar_chart
 from specdec.cost import measured_cost, optimal_gamma
@@ -60,6 +61,12 @@ def main():
         speculative_sample(target, NGramLM(ids, len(v), n=dn, k=0.001), prefix, N_TOKENS, 4, np.random.default_rng(0), st)
         print(f"{dn}-gram draft, overall {st.acceptance_rate:.2f}")
         print(bar_chart(acceptance_by_class(st.checked, v.chars), 30))
+    print("\nself-speculation: draft = the target's own counts with a shorter context (gamma=4):")
+    print(f"{'order':>6} {'accept':>7} {'tok/pass':>9} {'table rows':>11}")
+    for order in (2, 3, 4, 5):
+        st, sd = SpecStats(), SelfDraft(target, order)
+        speculative_sample(target, sd, prefix, N_TOKENS, 4, np.random.default_rng(0), st)
+        print(f"{order:>6} {st.acceptance_rate:>7.3f} {st.tokens_per_target_pass:>9.2f} {len(sd.counts):>11}")
     sample = speculative_sample(target, NGramLM(ids, len(v), n=3, k=0.001), prefix, 200, 4, np.random.default_rng(1))
     print("\nsample:", v.decode(prefix + sample))
 
