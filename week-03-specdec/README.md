@@ -149,6 +149,31 @@ acceptance rates are the same as above (6-gram target, γ = 4):
 Order 4 is the sweet spot here: most of the target's acceptance for under
 two thirds of its table.
 
+## Tree speculation
+
+One draft sequence dies at its first rejected token. `tree_speculative_sample`
+drafts several independent branches, merges shared prefixes into a tree, and
+scores every node in one batched target pass. Verification walks down the
+tree with multi-draft rejection sampling: try each surviving branch's next
+token in turn, and after each rejection replace p with norm(max(0, p − q)).
+The output stays exactly the target's (tested), and with one branch it is
+the plain sampler, token for token.
+
+γ = 4, 6-gram target. Each cell is tokens per target pass / measured speedup
+at draft cost c = 0.05:
+
+| draft | 1 branch | 2 | 4 | 8 |
+|-------|-----|-----|-----|-----|
+| 2-gram | 1.32 / 1.10x | 1.47 / 1.10x | 1.75 / 1.10x | 1.96 / 0.96x |
+| 3-gram | 1.99 / 1.66x | 2.29 / 1.76x | 2.73 / 1.84x | 3.00 / 1.72x |
+| 4-gram | 3.82 / 3.19x | 4.05 / 3.23x | 4.41 / 3.35x | 4.56 / 3.22x |
+
+More branches always mean more tokens per target pass, but the extra draft
+work eats the gain past about 4 branches. Trees help most for a middling
+draft (3-gram); a strong draft is already right on its first try, and a weak
+one is wrong on every branch. This assumes a target pass costs the same
+whatever the tree size, which holds for a GPU until the tree gets large.
+
 ## What the tests check
 
 - Speculative samples match the target's exact joint distribution (TV < 0.03
@@ -165,6 +190,9 @@ two thirds of its table.
   per-class counts add up.
 - A self-draft matches a separately trained model of the same order on random
   contexts, leaves the target untouched, and works as a draft.
+- Tree speculation matches the target's exact joint for several γ and branch
+  counts, equals plain speculative sampling with one branch, uses one target
+  pass per round, and accepts more per pass with more branches.
 
 ## Layout
 
@@ -176,6 +204,7 @@ src/specdec/
   speculative.py  speculative sampling, residual distribution, stats, speedup formula
   cost.py         wall-clock speedup model and optimal γ
   adaptive.py     draft length that follows a running acceptance estimate
+  tree.py         tree speculation with multi-draft rejection sampling
   analysis.py     acceptance rate by character class, text bar chart
   corpus.py       small original text corpus
 ```
