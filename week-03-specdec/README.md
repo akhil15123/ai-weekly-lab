@@ -25,8 +25,11 @@ A bigger `n` plays the "large target", a smaller `n` the "small draft".
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                     # 19 tests, incl. exactness checks for γ = 1, 2, 4
-python examples/benchmark.py  # γ sweep over draft sizes
+pytest -q                     # 67 tests (3 need the [hf] extra and skip without it)
+python examples/benchmark.py  # γ sweep, cost model, adaptive γ, trees, self-drafts
+
+pip install -e ".[hf]"        # optional: torch + transformers
+python examples/hf_pair.py "The key idea behind speculative decoding is"
 ```
 
 ## Results (6-gram target, 2,000 chars)
@@ -174,6 +177,18 @@ draft (3-gram); a strong draft is already right on its first try, and a weak
 one is wrong on every branch. This assumes a target pass costs the same
 whatever the tree size, which holds for a GPU until the tree gets large.
 
+## Real models (Hugging Face)
+
+Everything above only asks a model for `probs(context)` and a batched
+`probs_batch(contexts)` that counts as one forward pass. `specdec.hf.LogitsLM`
+gives any next-token logits function that interface, and
+`from_pretrained(name)` builds one from a Hugging Face causal LM: contexts are
+left-padded into one batch, with position ids counted from each row's first
+real token, so the batched pass returns the same logits as scoring each
+context alone (tested on a small random GPT-2). `examples/hf_pair.py` runs
+distilgpt2 as the draft for gpt2, which share a tokenizer, and compares
+acceptance and wall time against plain sampling.
+
 ## What the tests check
 
 - Speculative samples match the target's exact joint distribution (TV < 0.03
@@ -193,6 +208,9 @@ whatever the tree size, which holds for a GPU until the tree gets large.
 - Tree speculation matches the target's exact joint for several γ and branch
   counts, equals plain speculative sampling with one branch, uses one target
   pass per round, and accepts more per pass with more branches.
+- The logits adapter batches in one call, and speculative decoding is exact
+  with logits-based models. With the [hf] extra: left-padded batches match
+  unpadded rows on a random GPT-2, and a saved local checkpoint loads and runs.
 
 ## Layout
 
@@ -205,6 +223,7 @@ src/specdec/
   cost.py         wall-clock speedup model and optimal γ
   adaptive.py     draft length that follows a running acceptance estimate
   tree.py         tree speculation with multi-draft rejection sampling
+  hf.py           logits adapter and Hugging Face loader (optional [hf] extra)
   analysis.py     acceptance rate by character class, text bar chart
   corpus.py       small original text corpus
 ```
