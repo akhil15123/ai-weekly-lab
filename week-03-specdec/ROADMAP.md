@@ -11,4 +11,4 @@
 - [x] Self-speculation: draft from a truncated target (fewer n-gram orders)
 - [x] Plug in a small Hugging Face model pair (e.g. distilgpt2 → gpt2) behind the same interface
 - [x] Plot acceptance rate per token type (spaces, punctuation, letters)
-- [ ] Notebook walkthrough of the acceptance rule with a 3-token vocab
+- [x] Notebook walkthrough of the acceptance rule with a 3-token vocab

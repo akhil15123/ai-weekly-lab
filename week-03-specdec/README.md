@@ -25,7 +25,7 @@ A bigger `n` plays the "large target", a smaller `n` the "small draft".
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                     # 67 tests (3 need the [hf] extra and skip without it)
+pytest -q                     # 69 tests (3 need the [hf] extra and skip without it)
 python examples/benchmark.py  # γ sweep, cost model, adaptive γ, trees, self-drafts
 
 pip install -e ".[hf]"        # optional: torch + transformers
@@ -189,6 +189,15 @@ context alone (tested on a small random GPT-2). `examples/hf_pair.py` runs
 distilgpt2 as the draft for gpt2, which share a tokenizer, and compares
 acceptance and wall time against plain sampling.
 
+## Notebook
+
+[`notebooks/acceptance_rule.ipynb`](notebooks/acceptance_rule.ipynb) works
+through the acceptance rule on a three-token vocabulary: keep with
+min(1, p/q), resample from norm(max(0, p − q)), and add the two paths to get
+back exactly p. It then checks this by sampling, derives α = Σ min(p, q), and
+runs the library on the same toy models. A test runs every cell, so it can't
+go stale.
+
 ## What the tests check
 
 - Speculative samples match the target's exact joint distribution (TV < 0.03
@@ -211,6 +220,7 @@ acceptance and wall time against plain sampling.
 - The logits adapter batches in one call, and speculative decoding is exact
   with logits-based models. With the [hf] extra: left-padded batches match
   unpadded rows on a random GPT-2, and a saved local checkpoint loads and runs.
+- The notebook runs top to bottom and its conclusions hold.
 
 ## Layout
 
