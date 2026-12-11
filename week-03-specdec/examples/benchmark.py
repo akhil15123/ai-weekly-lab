@@ -12,7 +12,7 @@ from specdec.tree import tree_speculative_sample
 from specdec.adaptive import AdaptiveGamma
 from specdec.analysis import acceptance_by_class, bar_chart
 from specdec.cost import measured_cost, optimal_gamma
-from specdec.speculative import expected_tokens_per_pass
+from specdec.speculative import expected_tokens_per_pass, lenient_output_dist
 
 N_TOKENS = 2000
 
@@ -78,6 +78,20 @@ def main():
             tree_speculative_sample(target, draft, prefix, N_TOKENS, 4, b, np.random.default_rng(0), st)
             cells.append(f"{st.tokens_per_target_pass:.2f} / {measured_cost(st, 0.05).speedup:.2f}x")
         print(f"{dn:>5}-g " + " ".join(f"{c:>14}" for c in cells))
+    print("\nlenient acceptance, 3-gram draft: mean alpha / per-token TV error over corpus contexts")
+    print(f"{'target':>14} " + " ".join(f"{'l=' + str(l):>13}" for l in (1.0, 0.7, 0.5, 0.3, 0.1)))
+    ctxs = [ids[max(0, i - 6):i] for i in range(10, len(ids), 7)]
+    for k in (0.001, 0.1):
+        t, d = NGramLM(ids, len(v), n=6, k=k), NGramLM(ids, len(v), n=3, k=k)
+        cells = []
+        for lam in (1.0, 0.7, 0.5, 0.3, 0.1):
+            a, err = [], []
+            for c in ctxs:
+                p, q = t._raw(c), d._raw(c)
+                a.append(np.minimum(q, p / lam).sum())
+                err.append(0.5 * np.abs(lenient_output_dist(p, q, lam) - p).sum())
+            cells.append(f"{np.mean(a):.2f} / {np.mean(err):.3f}")
+        print(f"{'k=' + str(k):>14} " + " ".join(f"{c:>13}" for c in cells))
     sample = speculative_sample(target, NGramLM(ids, len(v), n=3, k=0.001), prefix, 200, 4, np.random.default_rng(1))
     print("\nsample:", v.decode(prefix + sample))
 
