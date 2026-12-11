@@ -25,7 +25,7 @@ A bigger `n` plays the "large target", a smaller `n` the "small draft".
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                     # 69 tests (3 need the [hf] extra and skip without it)
+pytest -q                     # 77 tests (3 need the [hf] extra and skip without it)
 python examples/benchmark.py  # γ sweep, cost model, adaptive γ, trees, self-drafts
 
 pip install -e ".[hf]"        # optional: torch + transformers
@@ -198,6 +198,29 @@ back exactly p. It then checks this by sampling, derives α = Σ min(p, q), and
 runs the library on the same toy models. A test runs every cell, so it can't
 go stale.
 
+## Lenient acceptance (giving up exactness)
+
+`speculative_sample(..., lenience=λ)` keeps a draft token with probability
+min(1, p / (λ·q)). λ = 1 is the exact rule; smaller λ accepts more and lets
+the output drift toward the draft. `lenient_output_dist(p, q, λ)` gives the
+exact distribution at each checked position, min(q, p/λ) plus the residual
+(bonus tokens stay exact), and the tests check the sampler against it.
+
+Mean α and per-token total-variation error over corpus contexts, 3-gram
+draft against a 6-gram target, for a sharp (k = 0.001) and a smoother
+(k = 0.1) model pair:
+
+| models | λ = 1 | 0.7 | 0.5 | 0.3 | 0.1 |
+|--------|------|------|------|------|------|
+| sharp | 0.53 / 0 | 0.54 / 0.006 | 0.54 / 0.008 | 0.54 / 0.011 | 0.56 / 0.026 |
+| smooth | 0.63 / 0 | 0.69 / 0.059 | 0.74 / 0.112 | 0.81 / 0.186 | 0.95 / 0.323 |
+
+With sharp models, lenience buys almost nothing. The draft's misses are
+tokens the target gives about zero probability, and dividing zero by λ is
+still zero. With smoother models it does raise α, but every point gained
+costs a similar amount of error. Exact acceptance is a sensible default, and
+lenience is only worth it with a quality check on the output.
+
 ## What the tests check
 
 - Speculative samples match the target's exact joint distribution (TV < 0.03
@@ -221,6 +244,8 @@ go stale.
   with logits-based models. With the [hf] extra: left-padded batches match
   unpadded rows on a random GPT-2, and a saved local checkpoint loads and runs.
 - The notebook runs top to bottom and its conclusions hold.
+- Lenient acceptance is exact at λ = 1, drifts toward the draft as λ falls,
+  and the sampler matches `lenient_output_dist` and its predicted α.
 
 ## Layout
 
