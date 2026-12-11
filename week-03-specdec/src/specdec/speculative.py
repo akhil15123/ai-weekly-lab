@@ -66,12 +66,20 @@ def speculative_sample(
     gamma,
     rng: np.random.Generator,
     stats: SpecStats | None = None,
+    lenience: float = 1.0,
 ) -> list[int]:
     """``gamma`` is a fixed draft length, or a controller with ``next_gamma()``
-    and ``update(accepted, proposed)`` (see ``specdec.adaptive``)."""
+    and ``update(accepted, proposed)`` (see ``specdec.adaptive``).
+
+    ``lenience`` < 1 makes acceptance easier, min(1, p / (lenience * q)), which
+    trades exactness for speed: the output drifts toward the draft (see
+    ``lenient_output_dist`` for exactly how far). 1.0 is the exact rule.
+    """
     controller = gamma if hasattr(gamma, "next_gamma") else None
     if controller is None and gamma < 1:
         raise ValueError("gamma must be >= 1")
+    if not 0 < lenience <= 1:
+        raise ValueError("lenience must be in (0, 1]")
     st = stats if stats is not None else SpecStats()
     out = list(prefix)
     goal = len(prefix) + n_tokens
@@ -101,7 +109,7 @@ def speculative_sample(
         n_acc = 0
         for i, x in enumerate(drafts):
             p, q = ps[i], qs[i]
-            if rng.random() < min(1.0, p[x] / q[x]):
+            if rng.random() < min(1.0, p[x] / (lenience * q[x])):
                 out.append(x)
                 n_acc += 1
                 st.checked.append((x, True))
@@ -123,6 +131,18 @@ def speculative_sample(
     out = out[:goal]
     st.generated += len(out) - len(prefix)
     return out[len(prefix):]
+
+
+def lenient_output_dist(p: np.ndarray, q: np.ndarray, lenience: float) -> np.ndarray:
+    """Exact one-token output distribution of the lenient rule.
+
+    Kept mass is q * min(1, p / (lenience * q)) = min(q, p / lenience); the
+    rest is resampled from the usual residual norm(max(0, p - q)). With
+    lenience = 1 this is exactly p. This is the distribution at each checked
+    draft position; bonus tokens still come straight from p.
+    """
+    kept = np.minimum(q, p / lenience)
+    return kept + (1 - kept.sum()) * residual(p, q)
 
 
 def expected_tokens_per_pass(alpha: float, gamma: int) -> float:
