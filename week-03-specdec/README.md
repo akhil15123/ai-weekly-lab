@@ -25,7 +25,7 @@ A bigger `n` plays the "large target", a smaller `n` the "small draft".
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                     # 77 tests (3 need the [hf] extra and skip without it)
+pytest -q                     # 82 tests (3 need the [hf] extra and skip without it)
 python examples/benchmark.py  # γ sweep, cost model, adaptive γ, trees, self-drafts
 
 pip install -e ".[hf]"        # optional: torch + transformers
@@ -221,6 +221,34 @@ still zero. With smoother models it does raise α, but every point gained
 costs a similar amount of error. Exact acceptance is a sensible default, and
 lenience is only worth it with a quality check on the output.
 
+## Batches of prompts
+
+`batched_speculative_sample(target, draft, prompts, n, γ, rng)` decodes
+several prompts together. Every active row drafts γ tokens (one batched draft
+step at a time), the target scores every row's γ + 1 positions in one pass
+per round, and each row then applies the acceptance rule on its own, so each
+row is still exactly the target's distribution (tested per row). Rows accept
+different lengths, so some of the scored positions go unused.
+`BatchStats.slot_utilisation` is the share that became output.
+
+250 tokens per prompt, γ = 4, 6-gram target:
+
+| draft | batch | rounds | tokens / target pass | slot use |
+|-------|------:|------:|------:|------:|
+| 3-gram | 1 | 115 | 2.17 | 0.44 |
+| 3-gram | 4 | 140 | 7.14 | 0.40 |
+| 3-gram | 8 | 134 | 14.93 | 0.40 |
+| 4-gram | 1 | 65 | 3.85 | 0.78 |
+| 4-gram | 4 | 64 | 15.62 | 0.81 |
+| 4-gram | 8 | 69 | 28.99 | 0.75 |
+
+Batching multiplies tokens per target pass by roughly the batch size, but
+the batch takes as many rounds as its unluckiest row (115 rounds alone
+versus up to 140 in a batch). With a weak draft, more than half of every
+target pass goes to positions that are thrown away. That is why serving
+systems pick γ per request, or let finished rows leave and new ones join
+mid-batch.
+
 ## What the tests check
 
 - Speculative samples match the target's exact joint distribution (TV < 0.03
@@ -246,6 +274,8 @@ lenience is only worth it with a quality check on the output.
 - The notebook runs top to bottom and its conclusions hold.
 - Lenient acceptance is exact at λ = 1, drifts toward the draft as λ falls,
   and the sampler matches `lenient_output_dist` and its predicted α.
+- Batched decoding keeps every row exact, uses one target pass per round for
+  the whole batch, and its slot accounting adds up.
 
 ## Layout
 
@@ -257,6 +287,7 @@ src/specdec/
   speculative.py  speculative sampling, residual distribution, stats, speedup formula
   cost.py         wall-clock speedup model and optimal γ
   adaptive.py     draft length that follows a running acceptance estimate
+  batched.py      speculative decoding over a batch of prompts
   tree.py         tree speculation with multi-draft rejection sampling
   hf.py           logits adapter and Hugging Face loader (optional [hf] extra)
   analysis.py     acceptance rate by character class, text bar chart
