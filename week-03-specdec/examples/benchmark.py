@@ -10,6 +10,7 @@ from specdec.corpus import CORPUS
 from specdec.models import SelfDraft
 from specdec.tree import tree_speculative_sample
 from specdec.adaptive import AdaptiveGamma
+from specdec.batched import BatchStats, batched_speculative_sample
 from specdec.analysis import acceptance_by_class, bar_chart
 from specdec.cost import measured_cost, optimal_gamma
 from specdec.speculative import expected_tokens_per_pass, lenient_output_dist
@@ -92,6 +93,16 @@ def main():
                 err.append(0.5 * np.abs(lenient_output_dist(p, q, lam) - p).sum())
             cells.append(f"{np.mean(a):.2f} / {np.mean(err):.3f}")
         print(f"{'k=' + str(k):>14} " + " ".join(f"{c:>13}" for c in cells))
+    print("\nbatched decoding, 250 tokens per prompt, gamma=4:")
+    print(f"{'draft':>7} {'batch':>6} {'rounds':>7} {'tok/pass':>9} {'slot use':>9}")
+    prompts = [v.encode(t) for t in ("the large model ", "a draft ", "speculative ", "tokens ",
+                                     "the target ", "guesses ", "language ", "so the ")]
+    for dn in (3, 4):
+        draft = NGramLM(ids, len(v), n=dn, k=0.001)
+        for b in (1, 4, 8):
+            st = BatchStats()
+            batched_speculative_sample(target, draft, prompts[:b], 250, 4, np.random.default_rng(0), st)
+            print(f"{dn:>5}-g {b:>6} {st.rounds:>7} {st.tokens_per_target_pass:>9.2f} {st.slot_utilisation:>9.2f}")
     sample = speculative_sample(target, NGramLM(ids, len(v), n=3, k=0.001), prefix, 200, 4, np.random.default_rng(1))
     print("\nsample:", v.decode(prefix + sample))
 
