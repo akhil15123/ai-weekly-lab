@@ -58,6 +58,20 @@ def residual(p: np.ndarray, q: np.ndarray) -> np.ndarray:
     return r / s
 
 
+def draft_tokens(draft, context: Sequence[int], k: int, rng: np.random.Generator, st: SpecStats):
+    """Sample ``k`` draft tokens autoregressively; returns (tokens, proposal dists)."""
+    ctx = list(context)
+    drafts, qs = [], []
+    for _ in range(k):
+        q = draft.probs(ctx)
+        st.draft_passes += 1
+        x = sample_from(q, rng)
+        drafts.append(x)
+        qs.append(q)
+        ctx.append(x)
+    return drafts, qs
+
+
 def speculative_sample(
     target,
     draft,
@@ -90,15 +104,7 @@ def speculative_sample(
         k = min(g, goal - len(out))
 
         # 1. draft proposes k tokens
-        ctx = list(out)
-        drafts, qs = [], []
-        for _ in range(k):
-            q = draft.probs(ctx)
-            st.draft_passes += 1
-            x = sample_from(q, rng)
-            drafts.append(x)
-            qs.append(q)
-            ctx.append(x)
+        drafts, qs = draft_tokens(draft, out, k, rng, st)
 
         # 2. target scores all k+1 positions in one pass
         ps = target.probs_batch([out + drafts[:i] for i in range(k + 1)])
