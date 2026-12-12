@@ -59,7 +59,14 @@ def residual(p: np.ndarray, q: np.ndarray) -> np.ndarray:
 
 
 def draft_tokens(draft, context: Sequence[int], k: int, rng: np.random.Generator, st: SpecStats):
-    """Sample ``k`` draft tokens autoregressively; returns (tokens, proposal dists)."""
+    """Sample ``k`` draft tokens; returns (tokens, proposal dists).
+
+    A draft with ``propose(context, k, rng)`` makes all k proposals in one
+    pass (see ``specdec.heads``); otherwise it is stepped autoregressively.
+    """
+    if hasattr(draft, "propose"):
+        st.draft_passes += 1
+        return draft.propose(context, k, rng)
     ctx = list(context)
     drafts, qs = [], []
     for _ in range(k):
