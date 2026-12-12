@@ -25,7 +25,7 @@ A bigger `n` plays the "large target", a smaller `n` the "small draft".
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                     # 82 tests (3 need the [hf] extra and skip without it)
+pytest -q                     # 89 tests (3 need the [hf] extra and skip without it)
 python examples/benchmark.py  # γ sweep, cost model, adaptive γ, trees, self-drafts
 
 pip install -e ".[hf]"        # optional: torch + transformers
@@ -249,6 +249,32 @@ target pass goes to positions that are thrown away. That is why serving
 systems pick γ per request, or let finished rows leave and new ones join
 mid-batch.
 
+## Multi-head drafting
+
+A sequential draft costs γ passes per round. Medusa-style drafting puts γ
+heads on one context instead: head i predicts the token i positions ahead,
+without seeing the drafted tokens in between, so one pass yields every
+proposal. `MultiHeadDraft(ids, vocab, n, heads)` is the n-gram version, a
+table per head of "what comes i steps after this context". A draft that has
+`propose(context, k, rng)` is asked for all k tokens at once, and since the
+acceptance rule only needs the distribution each token came from, the output
+stays exact (tested).
+
+γ = 4, 6-gram target: tokens per target pass, then measured speedup when a
+draft pass costs 5% and 30% of a target pass:
+
+| draft | kind | tokens / pass | c = 0.05 | c = 0.3 |
+|-------|------|------:|------:|------:|
+| 3-gram | sequential | 1.99 | 1.66x | 0.90x |
+| 3-gram | heads | 2.10 | 2.00x | 1.61x |
+| 4-gram | sequential | 3.82 | 3.19x | 1.74x |
+| 4-gram | heads | 3.75 | 3.57x | 2.89x |
+
+On this corpus the heads guess about as well as a sequential draft, and they
+cost a quarter of the draft passes. That matters most when the draft is
+expensive: at c = 0.3 the sequential 3-gram draft is slower than no draft at
+all, while the heads still give 1.6x.
+
 ## What the tests check
 
 - Speculative samples match the target's exact joint distribution (TV < 0.03
@@ -276,6 +302,8 @@ mid-batch.
   and the sampler matches `lenient_output_dist` and its predicted α.
 - Batched decoding keeps every row exact, uses one target pass per round for
   the whole batch, and its slot accounting adds up.
+- Multi-head drafting: head 1 is the ordinary n-gram, later heads look further
+  ahead, proposals take one pass, and the output matches the target exactly.
 
 ## Layout
 
@@ -287,6 +315,7 @@ src/specdec/
   speculative.py  speculative sampling, residual distribution, stats, speedup formula
   cost.py         wall-clock speedup model and optimal γ
   adaptive.py     draft length that follows a running acceptance estimate
+  heads.py        multi-head (Medusa-style) draft
   batched.py      speculative decoding over a batch of prompts
   tree.py         tree speculation with multi-draft rejection sampling
   hf.py           logits adapter and Hugging Face loader (optional [hf] extra)

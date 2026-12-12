@@ -14,4 +14,4 @@
 - [x] Notebook walkthrough of the acceptance rule with a 3-token vocab
 - [x] Lenient acceptance: relax min(1, p/q) with a tolerance and measure the trade between speed and total-variation error
 - [x] Batched speculative decoding over several prompts with different acceptance lengths per row
-- [ ] Multi-head drafting (Medusa-style): predict several future tokens from the current context at once instead of one draft step at a time
+- [x] Multi-head drafting (Medusa-style): predict several future tokens from the current context at once instead of one draft step at a time
