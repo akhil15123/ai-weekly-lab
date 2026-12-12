@@ -7,6 +7,7 @@ import numpy as np
 
 from specdec import CharVocab, NGramLM, SpecStats, speculative_sample
 from specdec.corpus import CORPUS
+from specdec.heads import MultiHeadDraft
 from specdec.models import SelfDraft
 from specdec.tree import tree_speculative_sample
 from specdec.adaptive import AdaptiveGamma
@@ -103,6 +104,14 @@ def main():
             st = BatchStats()
             batched_speculative_sample(target, draft, prompts[:b], 250, 4, np.random.default_rng(0), st)
             print(f"{dn:>5}-g {b:>6} {st.rounds:>7} {st.tokens_per_target_pass:>9.2f} {st.slot_utilisation:>9.2f}")
+    print("\nsequential draft vs multi-head draft (gamma=4): tokens/pass, speedup at c=0.05 and c=0.3")
+    for dn in (3, 4):
+        for name, draft in (("sequential", NGramLM(ids, len(v), n=dn, k=0.001)),
+                            ("heads", MultiHeadDraft(ids, len(v), n=dn, heads=4))):
+            st = SpecStats()
+            speculative_sample(target, draft, prefix, N_TOKENS, 4, np.random.default_rng(0), st)
+            print(f"{dn:>5}-g {name:>10} {st.tokens_per_target_pass:>5.2f} "
+                  f"{measured_cost(st, 0.05).speedup:>6.2f}x {measured_cost(st, 0.3).speedup:>6.2f}x")
     sample = speculative_sample(target, NGramLM(ids, len(v), n=3, k=0.001), prefix, 200, 4, np.random.default_rng(1))
     print("\nsample:", v.decode(prefix + sample))
 
