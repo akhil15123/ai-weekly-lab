@@ -15,6 +15,9 @@ dependencies = ["numpy>=1.24"]
 dev = ["pytest>=7"]
 hf = ["torch>=2.1", "transformers>=4.40"]
 
+[project.scripts]
+specdec = "specdec.__main__:main"
+
 [tool.setuptools.packages.find]
 where = ["src"]
 
