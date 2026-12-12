@@ -15,3 +15,4 @@
 - [x] Lenient acceptance: relax min(1, p/q) with a tolerance and measure the trade between speed and total-variation error
 - [x] Batched speculative decoding over several prompts with different acceptance lengths per row
 - [x] Multi-head drafting (Medusa-style): predict several future tokens from the current context at once instead of one draft step at a time
+- [x] Command-line tool that runs any sampler on a prompt and reports passes, acceptance and estimated speedup

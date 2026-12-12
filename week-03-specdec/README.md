@@ -25,8 +25,14 @@ A bigger `n` plays the "large target", a smaller `n` the "small draft".
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                     # 89 tests (3 need the [hf] extra and skip without it)
+pytest -q                     # 98 tests (3 need the [hf] extra and skip without it)
 python examples/benchmark.py  # γ sweep, cost model, adaptive γ, trees, self-drafts
+
+# command line: any sampler on any prompt (or your own --corpus file)
+specdec --prompt "the large model " --tokens 200 --draft 4 --gamma 4
+specdec --draft heads --gamma 3            # multi-head draft
+specdec --gamma adaptive --top-p 0.9       # adaptive γ with nucleus sampling
+specdec --branches 4                       # tree speculation
 
 pip install -e ".[hf]"        # optional: torch + transformers
 python examples/hf_pair.py "The key idea behind speculative decoding is"
@@ -302,6 +308,8 @@ all, while the heads still give 1.6x.
   and the sampler matches `lenient_output_dist` and its predicted α.
 - Batched decoding keeps every row exact, uses one target pass per round for
   the whole batch, and its slot accounting adds up.
+- The command-line tool runs every mode, is reproducible by seed, trains on a
+  custom corpus, and rejects incompatible options.
 - Multi-head drafting: head 1 is the ordinary n-gram, later heads look further
   ahead, proposals take one pass, and the output matches the target exactly.
 
@@ -315,6 +323,7 @@ src/specdec/
   speculative.py  speculative sampling, residual distribution, stats, speedup formula
   cost.py         wall-clock speedup model and optimal γ
   adaptive.py     draft length that follows a running acceptance estimate
+  __main__.py     command-line tool (`specdec` / `python -m specdec`)
   heads.py        multi-head (Medusa-style) draft
   batched.py      speculative decoding over a batch of prompts
   tree.py         tree speculation with multi-draft rejection sampling
