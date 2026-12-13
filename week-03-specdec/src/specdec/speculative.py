@@ -58,11 +58,17 @@ def residual(p: np.ndarray, q: np.ndarray) -> np.ndarray:
     return r / s
 
 
-def draft_tokens(draft, context: Sequence[int], k: int, rng: np.random.Generator, st: SpecStats):
-    """Sample ``k`` draft tokens; returns (tokens, proposal dists).
+def draft_tokens(draft, context: Sequence[int], k: int, rng: np.random.Generator, st: SpecStats,
+                 stop_below: float = 0.0):
+    """Sample up to ``k`` draft tokens; returns (tokens, proposal dists).
 
     A draft with ``propose(context, k, rng)`` makes all k proposals in one
     pass (see ``specdec.heads``); otherwise it is stepped autoregressively.
+    With ``stop_below`` > 0, autoregressive drafting stops early once the
+    draft's top probability falls below it (at least one token is always
+    drafted): a draft that is unsure is likely to be rejected, so it is
+    cheaper to hand over to the target. The stop depends only on the draft,
+    so the output stays exact.
     """
     if hasattr(draft, "propose"):
         st.draft_passes += 1
@@ -72,6 +78,8 @@ def draft_tokens(draft, context: Sequence[int], k: int, rng: np.random.Generator
     for _ in range(k):
         q = draft.probs(ctx)
         st.draft_passes += 1
+        if drafts and q.max() < stop_below:
+            break
         x = sample_from(q, rng)
         drafts.append(x)
         qs.append(q)
@@ -88,6 +96,7 @@ def speculative_sample(
     rng: np.random.Generator,
     stats: SpecStats | None = None,
     lenience: float = 1.0,
+    stop_below: float = 0.0,
 ) -> list[int]:
     """``gamma`` is a fixed draft length, or a controller with ``next_gamma()``
     and ``update(accepted, proposed)`` (see ``specdec.adaptive``).
@@ -95,6 +104,9 @@ def speculative_sample(
     ``lenience`` < 1 makes acceptance easier, min(1, p / (lenience * q)), which
     trades exactness for speed: the output drifts toward the draft (see
     ``lenient_output_dist`` for exactly how far). 1.0 is the exact rule.
+
+    ``stop_below`` ends a round's drafting early when the draft is unsure
+    (see ``draft_tokens``); 0 always drafts the full γ.
     """
     controller = gamma if hasattr(gamma, "next_gamma") else None
     if controller is None and gamma < 1:
@@ -111,7 +123,8 @@ def speculative_sample(
         k = min(g, goal - len(out))
 
         # 1. draft proposes k tokens
-        drafts, qs = draft_tokens(draft, out, k, rng, st)
+        drafts, qs = draft_tokens(draft, out, k, rng, st, stop_below)
+        k = len(drafts)
 
         # 2. target scores all k+1 positions in one pass
         ps = target.probs_batch([out + drafts[:i] for i in range(k + 1)])
