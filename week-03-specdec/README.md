@@ -25,7 +25,7 @@ A bigger `n` plays the "large target", a smaller `n` the "small draft".
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                     # 98 tests (3 need the [hf] extra and skip without it)
+pytest -q                     # 103 tests (3 need the [hf] extra and skip without it)
 python examples/benchmark.py  # γ sweep, cost model, adaptive γ, trees, self-drafts
 
 # command line: any sampler on any prompt (or your own --corpus file)
@@ -281,6 +281,29 @@ cost a quarter of the draft passes. That matters most when the draft is
 expensive: at c = 0.3 the sequential 3-gram draft is slower than no draft at
 all, while the heads still give 1.6x.
 
+## Stopping the draft early
+
+`speculative_sample(..., stop_below=t)` ends a round's drafting once the
+draft's top probability falls under t (at least one token is always
+drafted). An unsure draft is likely to be rejected, so the idea is to hand
+over to the target sooner. The stop only looks at the draft, so the output
+stays exact (tested).
+
+Measured speedup at draft cost c = 0.05 / c = 0.2 (6-gram target):
+
+| draft | γ | t = 0 (off) | 0.5 | 0.7 | 0.9 |
+|-------|--:|------|------|------|------|
+| 3-gram | 4 | 1.66 / 1.10x | 1.53 / 1.12x | 1.55 / 1.15x | 1.43 / 1.10x |
+| 3-gram | 8 | 1.44 / 0.77x | 1.57 / 1.12x | 1.58 / 1.16x | 1.43 / 1.10x |
+| 4-gram | 4 | 3.19 / 2.13x | 2.82 / 1.95x | 2.81 / 1.97x | 2.55 / 1.82x |
+| 4-gram | 8 | 3.98 / 2.14x | 3.21 / 2.01x | 3.13 / 2.03x | 2.73 / 1.87x |
+
+It is a safety net rather than a free win. With γ too large for an
+expensive draft (3-gram, γ = 8, c = 0.2), it turns a slowdown (0.77x) into a
+speedup (1.16x). With a good draft it gives up tokens the target would have
+accepted, because n-gram confidence is a poor predictor of agreement. When γ
+is already well chosen, adaptive γ is the better tool.
+
 ## What the tests check
 
 - Speculative samples match the target's exact joint distribution (TV < 0.03
@@ -308,6 +331,9 @@ all, while the heads still give 1.6x.
   and the sampler matches `lenient_output_dist` and its predicted α.
 - Batched decoding keeps every row exact, uses one target pass per round for
   the whole batch, and its slot accounting adds up.
+- Early stopping keeps the output exact, changes nothing at threshold 0,
+  drafts one token per round when nothing is confident enough, and saves
+  draft passes.
 - The command-line tool runs every mode, is reproducible by seed, trains on a
   custom corpus, and rejects incompatible options.
 - Multi-head drafting: head 1 is the ordinary n-gram, later heads look further

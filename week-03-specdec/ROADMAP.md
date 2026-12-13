@@ -16,3 +16,5 @@
 - [x] Batched speculative decoding over several prompts with different acceptance lengths per row
 - [x] Multi-head drafting (Medusa-style): predict several future tokens from the current context at once instead of one draft step at a time
 - [x] Command-line tool that runs any sampler on a prompt and reports passes, acceptance and estimated speedup
+- [x] Stop drafting early when the draft's confidence drops (exact, cheaper rounds)
+- [ ] Results at a glance: one table comparing every technique on the same setup
