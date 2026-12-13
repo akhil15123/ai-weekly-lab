@@ -13,6 +13,50 @@ round:  draft q proposes γ tokens ──► target p scores γ+1 positions in O
 
 A good draft only buys speed: more tokens per expensive target pass.
 
+## Results at a glance
+
+Every technique on the same setup (`python examples/summary.py`, built on
+`specdec.compare`). Speedup is measured wall time when a draft pass costs
+5% or 20% of a target pass. Adaptive γ is tuned for c = 0.05.
+
+**3-gram draft, 6-gram target, γ = 4, 2,000 tokens**
+
+| technique | exact | α | tokens / target pass | speedup c=0.05 | speedup c=0.2 |
+|-----------|:-----:|----:|----:|----:|----:|
+| autoregressive | yes | - | 1.00 | 1.00x | 1.00x |
+| speculative | yes | 0.52 | 1.99 | 1.66x | 1.10x |
+| adaptive γ | yes | 0.50 | 1.85 | 1.61x | 1.16x |
+| tree, 4 branches | yes | 0.69 | 2.73 | 1.84x | 0.93x |
+| multi-head draft | yes | 0.56 | 2.10 | 2.00x | 1.75x |
+| early stop 0.7 | yes | 0.56 | 1.75 | 1.55x | 1.15x |
+| lenient 0.5 | no | 0.49 | 1.91 | 1.59x | 1.06x |
+
+**4-gram draft, 6-gram target, γ = 4, 2,000 tokens**
+
+| technique | exact | α | tokens / target pass | speedup c=0.05 | speedup c=0.2 |
+|-----------|:-----:|----:|----:|----:|----:|
+| autoregressive | yes | - | 1.00 | 1.00x | 1.00x |
+| speculative | yes | 0.86 | 3.82 | 3.19x | 2.13x |
+| adaptive γ | yes | 0.86 | 5.41 | 3.76x | 1.96x |
+| tree, 4 branches | yes | 0.93 | 4.41 | 3.35x | 1.94x |
+| multi-head draft | yes | 0.86 | 3.75 | 3.57x | 3.13x |
+| early stop 0.7 | yes | 0.91 | 3.28 | 2.81x | 1.97x |
+| lenient 0.5 | no | 0.88 | 3.98 | 3.32x | 2.21x |
+
+What this week's experiments add up to:
+
+- **Draft quality matters most.** Going from a 3-gram to a 4-gram draft
+  helps more than any trick applied to the 3-gram.
+- **Multi-head drafting is the most robust.** It needs one draft pass per
+  round, so it keeps most of its speedup when drafting is expensive.
+- **Trees and large γ pay only when drafting is cheap.** At c = 0.2 the
+  extra draft work eats the gain.
+- **Lenient acceptance is not worth its error here.** It gives up exactness
+  for little or no speed.
+- **Everything else stays exact.** Each of these changes only alters how
+  fast you get a sample, never which distribution it comes from, and the
+  tests check that for every sampler.
+
 ## Why n-gram models?
 
 The algorithm only needs next-token distributions. Character n-gram models
@@ -25,8 +69,9 @@ A bigger `n` plays the "large target", a smaller `n` the "small draft".
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                     # 103 tests (3 need the [hf] extra and skip without it)
+pytest -q                     # 107 tests (3 need the [hf] extra and skip without it)
 python examples/benchmark.py  # γ sweep, cost model, adaptive γ, trees, self-drafts
+python examples/summary.py    # every technique side by side
 
 # command line: any sampler on any prompt (or your own --corpus file)
 specdec --prompt "the large model " --tokens 200 --draft 4 --gamma 4
@@ -334,6 +379,8 @@ is already well chosen, adaptive γ is the better tool.
 - Early stopping keeps the output exact, changes nothing at threshold 0,
   drafts one token per round when nothing is confident enough, and saves
   draft passes.
+- The comparison covers every technique, marks only lenient acceptance as
+  inexact, and its numbers are consistent.
 - The command-line tool runs every mode, is reproducible by seed, trains on a
   custom corpus, and rejects incompatible options.
 - Multi-head drafting: head 1 is the ordinary n-gram, later heads look further
@@ -350,6 +397,7 @@ src/specdec/
   cost.py         wall-clock speedup model and optimal γ
   adaptive.py     draft length that follows a running acceptance estimate
   __main__.py     command-line tool (`specdec` / `python -m specdec`)
+  compare.py      every technique on one setup, as a markdown table
   heads.py        multi-head (Medusa-style) draft
   batched.py      speculative decoding over a batch of prompts
   tree.py         tree speculation with multi-draft rejection sampling
