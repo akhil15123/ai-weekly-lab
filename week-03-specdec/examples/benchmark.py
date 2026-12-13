@@ -112,6 +112,17 @@ def main():
             speculative_sample(target, draft, prefix, N_TOKENS, 4, np.random.default_rng(0), st)
             print(f"{dn:>5}-g {name:>10} {st.tokens_per_target_pass:>5.2f} "
                   f"{measured_cost(st, 0.05).speedup:>6.2f}x {measured_cost(st, 0.3).speedup:>6.2f}x")
+    print("\nearly stop when the draft's top probability < threshold: speedup at c=0.05 / c=0.2")
+    print(f"{'draft':>7} {'gamma':>5} " + " ".join(f"{'t=' + str(t):>13}" for t in (0, 0.5, 0.7, 0.9)))
+    for dn in (3, 4):
+        draft = NGramLM(ids, len(v), n=dn, k=0.001)
+        for g in (4, 8):
+            cells = []
+            for th in (0, 0.5, 0.7, 0.9):
+                st = SpecStats()
+                speculative_sample(target, draft, prefix, N_TOKENS, g, np.random.default_rng(0), st, stop_below=th)
+                cells.append(f"{measured_cost(st, 0.05).speedup:.2f}/{measured_cost(st, 0.2).speedup:.2f}x")
+            print(f"{dn:>5}-g {g:>5} " + " ".join(f"{c:>13}" for c in cells))
     sample = speculative_sample(target, NGramLM(ids, len(v), n=3, k=0.001), prefix, 200, 4, np.random.default_rng(1))
     print("\nsample:", v.decode(prefix + sample))
 
