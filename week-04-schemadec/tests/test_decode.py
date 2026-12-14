@@ -73,3 +73,12 @@ def test_respects_the_mask_even_when_the_lm_disagrees():
 def test_max_chars_guard(lm):
     with pytest.raises(RuntimeError):
         constrained_sample(lm, Grammar(PRODUCT_SCHEMA), np.random.default_rng(0), max_chars=5)
+
+
+def test_automaton_and_parser_decode_identically(lm):
+    from schemadec import Automaton
+
+    for seed in range(5):
+        a = constrained_sample(lm, Grammar(PRODUCT_SCHEMA), np.random.default_rng(seed))
+        b = constrained_sample(lm, Automaton(PRODUCT_SCHEMA), np.random.default_rng(seed))
+        assert a == b and parses_and_valid(b)
