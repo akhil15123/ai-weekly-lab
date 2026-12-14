@@ -1,0 +1,263 @@
+"""The schema grammar compiled to a character automaton.
+
+``Grammar`` re-parses the whole prefix for every candidate character, so a
+step costs O(alphabet x length). Because a schema has a fixed nesting depth,
+the language it describes is regular: it can be recognised by a finite
+automaton that reads one character at a time. Each node below is a piece of
+that automaton, compiled in continuation-passing style (every node knows the
+node that follows it). A parse state is a set of ``(node, payload)`` pairs,
+and one ``step`` advances it by one character, whatever the prefix length.
+
+Payloads keep nodes small: a string node carries its length so far, an
+integer node its digits, an array continuation its item count.
+"""
+
+from __future__ import annotations
+
+import json
+
+from .grammar import MAX_FRACTION_DIGITS, MAX_INT_DIGITS, STRING_CHARS, _overlaps, _reachable
+
+DIGITS = "0123456789"
+
+
+class Node:
+    def enter(self) -> list:
+        """States reached on entering this node, with empty moves followed."""
+        raise NotImplementedError
+
+    def step(self, payload, c: str) -> list:
+        raise NotImplementedError
+
+
+class Final(Node):
+    def enter(self):
+        return [(self, None)]
+
+    def step(self, payload, c):
+        return []
+
+
+class Lazy(Node):
+    """Defers building a node until first entered (for continuations that refer forward)."""
+
+    def __init__(self, build):
+        self._build, self._node = build, None
+
+    @property
+    def node(self) -> Node:
+        if self._node is None:
+            self._node = self._build()
+        return self._node
+
+    def enter(self):
+        return self.node.enter()
+
+
+class Lit(Node):
+    def __init__(self, text: str, nxt: Node):
+        self.text, self.nxt = text, nxt
+
+    def enter(self):
+        return [(self, 0)] if self.text else self.nxt.enter()
+
+    def step(self, i, c):
+        if self.text[i] != c:
+            return []
+        return self.nxt.enter() if i + 1 == len(self.text) else [(self, i + 1)]
+
+
+class Alt(Node):
+    def __init__(self, options: list[Node]):
+        self.options = options
+
+    def enter(self):
+        return [s for o in self.options for s in o.enter()]
+
+
+class Str(Node):
+    """payload -1 before the opening quote, else the number of characters so far (capped)."""
+
+    def __init__(self, lo: int, hi: int | None, nxt: Node):
+        self.lo, self.hi, self.nxt = lo, hi, nxt
+        self.cap = hi if hi is not None else lo
+
+    def enter(self):
+        return [(self, -1)]
+
+    def step(self, n, c):
+        if n == -1:
+            return [(self, 0)] if c == '"' else []
+        if c == '"':
+            return self.nxt.enter() if n >= self.lo else []
+        if c in STRING_CHARS and (self.hi is None or n < self.hi):
+            return [(self, min(n + 1, self.cap))]
+        return []
+
+
+class Int(Node):
+    """payload (negative, digits)."""
+
+    def __init__(self, lo, hi, nxt: Node):
+        self.lo, self.hi, self.nxt = lo, hi, nxt
+
+    def enter(self):
+        return [(self, (False, ""))]
+
+    def _ok(self, neg, digits):
+        v = -int(digits) if neg else int(digits)
+        return (self.lo is None or v >= self.lo) and (self.hi is None or v <= self.hi)
+
+    def _viable(self, neg, digits):
+        if self._ok(neg, digits):
+            return True
+        if digits == "0":
+            return False
+        room = MAX_INT_DIGITS - len(digits)
+        return any(_overlaps(_reachable(digits, neg, k), self.lo, self.hi) for k in range(1, room + 1))
+
+    def step(self, payload, c):
+        neg, digits = payload
+        if c == "-" and not neg and not digits:
+            return [(self, (True, ""))] if self.lo is None or self.lo < 0 else []
+        if c not in DIGITS or digits == "0" or len(digits) >= MAX_INT_DIGITS:
+            return []
+        if not digits and c == "0" and neg:
+            return []
+        d = digits + c
+        if not self._viable(neg, d):
+            return []
+        out = [(self, (neg, d))]
+        if self._ok(neg, d):
+            out += self.nxt.enter()
+        return out
+
+
+class Num(Node):
+    """payload: 'start', 'sign', 'zero', 'int' (with count), 'dot', or ('frac', count)."""
+
+    def __init__(self, nxt: Node):
+        self.nxt = nxt
+
+    def enter(self):
+        return [(self, "start")]
+
+    def step(self, p, c):
+        if p == "start" and c == "-":
+            return [(self, "sign")]
+        if p in ("start", "sign") and c in DIGITS:
+            state = (self, "zero") if c == "0" else (self, ("int", 1))
+            return [state] + self.nxt.enter()
+        if (p == "zero" or (isinstance(p, tuple) and p[0] == "int")) and c == ".":
+            return [(self, "dot")]
+        if isinstance(p, tuple) and p[0] == "int" and c in DIGITS and p[1] < MAX_INT_DIGITS:
+            return [(self, ("int", p[1] + 1))] + self.nxt.enter()
+        if p == "dot" and c in DIGITS:
+            return [(self, ("frac", 1))] + self.nxt.enter()
+        if isinstance(p, tuple) and p[0] == "frac" and c in DIGITS and p[1] < MAX_FRACTION_DIGITS:
+            return [(self, ("frac", p[1] + 1))] + self.nxt.enter()
+        return []
+
+
+def compile_schema(schema: dict, nxt: Node) -> Node:
+    if "const" in schema:
+        return Lit(json.dumps(schema["const"], separators=(",", ":")), nxt)
+    if "enum" in schema:
+        return Alt([Lit(json.dumps(v, separators=(",", ":")), nxt) for v in schema["enum"]])
+    t = schema.get("type")
+    if t == "string":
+        return Str(schema.get("minLength", 0), schema.get("maxLength"), nxt)
+    if t == "integer":
+        return Int(schema.get("minimum"), schema.get("maximum"), nxt)
+    if t == "number":
+        return Num(nxt)
+    if t == "boolean":
+        return Alt([Lit("true", nxt), Lit("false", nxt)])
+    if t == "null":
+        return Lit("null", nxt)
+    if t == "array":
+        return _array(schema, nxt)
+    if t == "object":
+        return _object(schema, nxt)
+    raise ValueError(f"unsupported schema type: {t!r}")
+
+
+def _array(schema: dict, nxt: Node) -> Node:
+    item = schema.get("items", {})
+    lo, hi = schema.get("minItems", 0), schema.get("maxItems")
+    cap = hi if hi is not None else lo
+    item_at: dict[int, Node] = {}
+
+    def item_node(count: int) -> Node:
+        """Item number ``count`` (0-based), followed by ']' or ',' as the counts allow."""
+        key = min(count, cap) if hi is None else count
+        if key not in item_at:
+            done = key + 1
+            options = []
+            if done >= lo:
+                options.append(Lit("]", nxt))
+            if hi is None or done < hi:
+                options.append(Lit(",", Lazy(lambda d=done: item_node(d))))
+            item_at[key] = compile_schema(item, Alt(options))
+        return item_at[key]
+
+    first = []
+    if lo == 0:
+        first.append(Lit("]", nxt))
+    if hi is None or hi > 0:
+        first.append(Lazy(lambda: item_node(0)))
+    return Lit("[", Alt(first))
+
+
+def _object(schema: dict, nxt: Node) -> Node:
+    props = list(schema.get("properties", {}).items())
+    required = set(schema.get("required", []))
+    memo: dict[tuple[int, bool], Node] = {}
+
+    def cont(idx: int, first: bool) -> Node:
+        if (idx, first) not in memo:
+            if idx == len(props):
+                memo[(idx, first)] = Lit("}", nxt)
+            else:
+                name, sub = props[idx]
+                key = ("" if first else ",") + json.dumps(name) + ":"
+                options = [Lit(key, compile_schema(sub, Lazy(lambda: cont(idx + 1, False))))]
+                if name not in required:
+                    options.append(Lazy(lambda: cont(idx + 1, first)))
+                memo[(idx, first)] = Alt(options)
+        return memo[(idx, first)]
+
+    return Lit("{", Lazy(lambda: cont(0, True)))
+
+
+class Automaton:
+    """Incremental recogniser: ``start()``, then ``step(states, c)`` per character."""
+
+    def __init__(self, schema: dict):
+        self.final = Final()
+        self.root = compile_schema(schema, self.final)
+
+    def start(self) -> frozenset:
+        return frozenset(self.root.enter())
+
+    def step(self, states: frozenset, c: str) -> frozenset:
+        return frozenset(s for node, p in states for s in node.step(p, c))
+
+    def run(self, text: str) -> frozenset:
+        states = self.start()
+        for c in text:
+            states = self.step(states, c)
+            if not states:
+                break
+        return states
+
+    def complete(self, states: frozenset) -> bool:
+        return (self.final, None) in states
+
+    def allowed(self, states: frozenset, alphabet) -> list[str]:
+        return [c for c in alphabet if self.step(states, c)]
+
+    def status(self, text: str) -> tuple[bool, bool]:
+        """Same contract as ``Grammar.status``."""
+        states = self.run(text)
+        return bool(states), self.complete(states)
