@@ -79,3 +79,24 @@ def test_random_walks_produce_valid_documents():
 def test_unsupported_type_raises():
     with pytest.raises(ValueError):
         Automaton({"type": "date"})
+
+
+def test_mask_cache_hits_and_matches_uncached():
+    cached, plain = Automaton(PRODUCT_SCHEMA), Automaton(PRODUCT_SCHEMA, cache_size=0)
+    doc = json.dumps(record(random.Random(4)), separators=(",", ":"))
+    for _ in range(2):  # second pass must come entirely from the cache
+        s1, s2 = cached.start(), plain.start()
+        for c in doc:
+            assert cached.allowed(s1, ALPHA) == plain.allowed(s2, ALPHA)
+            s1, s2 = cached.step(s1, c), plain.step(s2, c)
+    assert cached.hits >= len(doc) and cached.hit_rate >= 0.5
+    assert plain.hits == 0 and not plain._cache
+
+
+def test_mask_cache_is_bounded():
+    a = Automaton({"type": "integer"}, cache_size=8)
+    states = a.start()
+    for c in "123456789012345":
+        a.allowed(states, "0123456789")
+        states = a.step(states, c)
+    assert len(a._cache) <= 8
