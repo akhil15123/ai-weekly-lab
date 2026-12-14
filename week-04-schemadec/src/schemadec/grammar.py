@@ -1,0 +1,247 @@
+"""JSON-schema grammar as a prefix matcher over characters.
+
+Constrained decoding needs one question answered at every step: given the
+text so far, which next characters can still lead to a document that matches
+the schema? ``Grammar.status(text)`` says whether ``text`` is a viable prefix
+and whether it is already a complete document, and ``allowed_next`` turns
+that into a mask over an alphabet.
+
+The matcher is a backtracking recursive-descent parser written with
+generators. ``match(schema, s, i)`` yields every position j where a value
+matching ``schema`` can end, plus ``END`` if the input ran out while the value
+could still continue. Output is compact JSON (no whitespace).
+
+Supported schema subset: ``type`` object (``properties`` in declared order,
+``required``), array (``items``, ``minItems``, ``maxItems``), string
+(``minLength``, ``maxLength``), integer (``minimum``, ``maximum``), number,
+boolean, null, plus ``enum`` and ``const`` of any JSON values.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Iterator
+
+END = -1  # sentinel: input ended while the value could still continue
+MAX_INT_DIGITS = 18
+MAX_FRACTION_DIGITS = 6
+STRING_CHARS = frozenset(chr(c) for c in range(32, 127)) - {'"', "\\"}
+
+
+def dumps(value) -> str:
+    return json.dumps(value, separators=(",", ":"))
+
+
+def lit(s: str, i: int, text: str) -> Iterator[int]:
+    rest = s[i:]
+    if len(rest) < len(text):
+        if text.startswith(rest):
+            yield END
+    elif rest.startswith(text):
+        yield i + len(text)
+
+
+def _reachable(digits: str, negative: bool, extra: int) -> tuple[int, int]:
+    base = int(digits) * 10**extra
+    lo, hi = base, base + 10**extra - 1
+    return (-hi, -lo) if negative else (lo, hi)
+
+
+def _overlaps(a: tuple[int, int], lo, hi) -> bool:
+    return (hi is None or a[0] <= hi) and (lo is None or a[1] >= lo)
+
+
+def m_integer(schema: dict, s: str, i: int) -> Iterator[int]:
+    lo, hi = schema.get("minimum"), schema.get("maximum")
+    j = i
+    negative = j < len(s) and s[j] == "-"
+    if negative:
+        if lo is not None and lo >= 0:
+            return
+        j += 1
+    if j == len(s):
+        yield END
+        return
+    start = j
+    if s[j] == "0":
+        j += 1
+    elif s[j] in "123456789":
+        while j < len(s) and s[j].isdigit():
+            j += 1
+    else:
+        return
+    digits = s[start:j]
+    if len(digits) > MAX_INT_DIGITS or (negative and digits == "0"):
+        return
+    value = -int(digits) if negative else int(digits)
+    if (lo is None or value >= lo) and (hi is None or value <= hi):
+        yield j
+    if j == len(s) and digits != "0":
+        room = MAX_INT_DIGITS - len(digits)
+        if any(_overlaps(_reachable(digits, negative, k), lo, hi) for k in range(1, room + 1)):
+            yield END
+
+
+def m_number(schema: dict, s: str, i: int) -> Iterator[int]:
+    j = i
+    if j < len(s) and s[j] == "-":
+        j += 1
+    if j == len(s):
+        yield END
+        return
+    start = j
+    if s[j] == "0":
+        j += 1
+    elif s[j] in "123456789":
+        while j < len(s) and s[j].isdigit():
+            j += 1
+    else:
+        return
+    if j - start > MAX_INT_DIGITS:
+        return
+    if j == len(s):
+        yield j
+        yield END
+        return
+    if s[j] != ".":
+        yield j
+        return
+    j += 1
+    fstart = j
+    while j < len(s) and s[j].isdigit() and j - fstart < MAX_FRACTION_DIGITS:
+        j += 1
+    if j == fstart:
+        if j == len(s):
+            yield END
+        return
+    yield j
+    if j == len(s) and j - fstart < MAX_FRACTION_DIGITS:
+        yield END
+
+
+def m_string(schema: dict, s: str, i: int) -> Iterator[int]:
+    if i == len(s):
+        yield END
+        return
+    if s[i] != '"':
+        return
+    lo, hi = schema.get("minLength", 0), schema.get("maxLength")
+    j = i + 1
+    while j < len(s) and s[j] != '"':
+        if s[j] not in STRING_CHARS:
+            return
+        j += 1
+    content = s[i + 1: j]
+    if hi is not None and len(content) > hi:
+        return
+    if j == len(s):
+        yield END
+        return
+    if len(content) >= lo:
+        yield j + 1
+
+
+def m_array(schema: dict, s: str, i: int) -> Iterator[int]:
+    item = schema.get("items", {})
+    lo, hi = schema.get("minItems", 0), schema.get("maxItems")
+
+    def after_item(j: int, count: int) -> Iterator[int]:
+        if count >= lo:
+            yield from lit(s, j, "]")
+        if hi is None or count < hi:
+            for k in lit(s, j, ","):
+                if k == END:
+                    yield END
+                else:
+                    yield from items(k, count)
+
+    def items(j: int, count: int) -> Iterator[int]:
+        for k in match(item, s, j):
+            if k == END:
+                yield END
+            else:
+                yield from after_item(k, count + 1)
+
+    for j in lit(s, i, "["):
+        if j == END:
+            yield END
+            continue
+        if lo == 0:
+            yield from lit(s, j, "]")
+        if hi is None or hi > 0:
+            yield from items(j, 0)
+
+
+def m_object(schema: dict, s: str, i: int) -> Iterator[int]:
+    props = list(schema.get("properties", {}).items())
+    required = set(schema.get("required", []))
+
+    def rest(j: int, idx: int, first: bool) -> Iterator[int]:
+        if idx == len(props):
+            yield from lit(s, j, "}")
+            return
+        name, sub = props[idx]
+        for a in lit(s, j, ("" if first else ",") + dumps(name) + ":"):
+            if a == END:
+                yield END
+                continue
+            for b in match(sub, s, a):
+                if b == END:
+                    yield END
+                else:
+                    yield from rest(b, idx + 1, False)
+        if name not in required:
+            yield from rest(j, idx + 1, first)
+
+    for j in lit(s, i, "{"):
+        if j == END:
+            yield END
+        else:
+            yield from rest(j, 0, True)
+
+
+TYPES = {
+    "object": m_object,
+    "array": m_array,
+    "string": m_string,
+    "integer": m_integer,
+    "number": m_number,
+    "boolean": lambda sc, s, i: (j for t in ("true", "false") for j in lit(s, i, t)),
+    "null": lambda sc, s, i: lit(s, i, "null"),
+}
+
+
+def match(schema: dict, s: str, i: int) -> Iterator[int]:
+    if "const" in schema:
+        yield from lit(s, i, dumps(schema["const"]))
+        return
+    if "enum" in schema:
+        for v in schema["enum"]:
+            yield from lit(s, i, dumps(v))
+        return
+    t = schema.get("type")
+    if t not in TYPES:
+        raise ValueError(f"unsupported schema type: {t!r}")
+    yield from TYPES[t](schema, s, i)
+
+
+class Grammar:
+    def __init__(self, schema: dict):
+        self.schema = schema
+        self.status("")  # fail fast on unsupported schemas
+
+    def status(self, text: str) -> tuple[bool, bool]:
+        """(viable, complete): can ``text`` still become valid, and is it already?"""
+        viable = complete = False
+        for j in match(self.schema, text, 0):
+            if j == END:
+                viable = True
+            elif j == len(text):
+                viable = complete = True
+            if viable and complete:
+                break
+        return viable, complete
+
+    def allowed_next(self, text: str, alphabet) -> list[str]:
+        """Characters c in ``alphabet`` for which ``text + c`` is still viable."""
+        return [c for c in alphabet if self.status(text + c)[0]]

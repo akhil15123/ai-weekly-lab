@@ -1,0 +1,67 @@
+"""Plain validator for parsed JSON values, written independently of the grammar.
+
+The tests use it as a second opinion: anything the constrained decoder
+produces must parse with ``json.loads`` and pass ``validate``.
+"""
+
+from __future__ import annotations
+
+
+def errors(schema: dict, value, path: str = "$") -> list[str]:
+    if "const" in schema:
+        return [] if value == schema["const"] and type(value) is type(schema["const"]) else [f"{path}: != const"]
+    if "enum" in schema:
+        ok = any(value == e and type(value) is type(e) for e in schema["enum"])
+        return [] if ok else [f"{path}: not in enum"]
+    t = schema.get("type")
+    if t == "object":
+        if not isinstance(value, dict):
+            return [f"{path}: not an object"]
+        props = schema.get("properties", {})
+        out = [f"{path}: unexpected key {k!r}" for k in value if k not in props]
+        out += [f"{path}: missing {k!r}" for k in schema.get("required", []) if k not in value]
+        for k, sub in props.items():
+            if k in value:
+                out += errors(sub, value[k], f"{path}.{k}")
+        return out
+    if t == "array":
+        if not isinstance(value, list):
+            return [f"{path}: not an array"]
+        out = []
+        if len(value) < schema.get("minItems", 0):
+            out.append(f"{path}: too few items")
+        if schema.get("maxItems") is not None and len(value) > schema["maxItems"]:
+            out.append(f"{path}: too many items")
+        for n, v in enumerate(value):
+            out += errors(schema.get("items", {}), v, f"{path}[{n}]")
+        return out
+    if t == "string":
+        if not isinstance(value, str):
+            return [f"{path}: not a string"]
+        out = []
+        if len(value) < schema.get("minLength", 0):
+            out.append(f"{path}: too short")
+        if schema.get("maxLength") is not None and len(value) > schema["maxLength"]:
+            out.append(f"{path}: too long")
+        return out
+    if t == "integer":
+        if not isinstance(value, int) or isinstance(value, bool):
+            return [f"{path}: not an integer"]
+        out = []
+        if schema.get("minimum") is not None and value < schema["minimum"]:
+            out.append(f"{path}: below minimum")
+        if schema.get("maximum") is not None and value > schema["maximum"]:
+            out.append(f"{path}: above maximum")
+        return out
+    if t == "number":
+        ok = isinstance(value, (int, float)) and not isinstance(value, bool)
+        return [] if ok else [f"{path}: not a number"]
+    if t == "boolean":
+        return [] if isinstance(value, bool) else [f"{path}: not a boolean"]
+    if t == "null":
+        return [] if value is None else [f"{path}: not null"]
+    raise ValueError(f"unsupported schema type: {t!r}")
+
+
+def is_valid(schema: dict, value) -> bool:
+    return not errors(schema, value)
