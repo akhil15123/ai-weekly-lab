@@ -15,6 +15,7 @@ integer node its digits, an array continuation its item count.
 from __future__ import annotations
 
 import json
+from collections import OrderedDict
 
 from .grammar import MAX_FRACTION_DIGITS, MAX_INT_DIGITS, STRING_CHARS, _overlaps, _reachable
 
@@ -231,11 +232,19 @@ def _object(schema: dict, nxt: Node) -> Node:
 
 
 class Automaton:
-    """Incremental recogniser: ``start()``, then ``step(states, c)`` per character."""
+    """Incremental recogniser: ``start()``, then ``step(states, c)`` per character.
 
-    def __init__(self, schema: dict):
+    ``allowed`` results are cached per state set (LRU, ``cache_size`` entries):
+    decoding revisits the same states constantly (after every key, inside
+    every enum), so most masks are computed once.
+    """
+
+    def __init__(self, schema: dict, cache_size: int = 4096):
         self.final = Final()
         self.root = compile_schema(schema, self.final)
+        self.cache_size = cache_size
+        self._cache: OrderedDict = OrderedDict()
+        self.hits = self.misses = 0
 
     def start(self) -> frozenset:
         return frozenset(self.root.enter())
@@ -255,7 +264,23 @@ class Automaton:
         return (self.final, None) in states
 
     def allowed(self, states: frozenset, alphabet) -> list[str]:
-        return [c for c in alphabet if self.step(states, c)]
+        key = (states, tuple(alphabet))
+        if key in self._cache:
+            self.hits += 1
+            self._cache.move_to_end(key)
+            return self._cache[key]
+        self.misses += 1
+        out = [c for c in key[1] if self.step(states, c)]
+        if self.cache_size:
+            self._cache[key] = out
+            if len(self._cache) > self.cache_size:
+                self._cache.popitem(last=False)
+        return out
+
+    @property
+    def hit_rate(self) -> float:
+        total = self.hits + self.misses
+        return self.hits / total if total else 0.0
 
     def status(self, text: str) -> tuple[bool, bool]:
         """Same contract as ``Grammar.status``."""
