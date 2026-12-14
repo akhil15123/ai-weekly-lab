@@ -3,8 +3,8 @@
 - [x] JSON-schema subset compiled to a character-level prefix matcher
 - [x] Masked sampling with end-of-document handling and mask statistics
 - [x] Random-walk property test against an independent validator
-- [ ] Incremental parsing: keep parser state between steps instead of re-parsing the whole prefix per candidate
-- [ ] Precompile the grammar to a character automaton (DFA where possible) and cache masks per state
+- [x] Incremental parsing: keep parser state between steps instead of re-parsing the whole prefix per candidate
+- [x] Precompile the grammar to a character automaton (DFA where possible) and cache masks per state
 - [ ] Token-level masks for a BPE vocabulary (multi-character tokens that cross grammar boundaries)
 - [ ] `anyOf` / `oneOf`, `additionalProperties: false` with any key order, and string `pattern`
 - [ ] Whitespace-tolerant mode and string escapes (`\"`, `\n`, `\uXXXX`)

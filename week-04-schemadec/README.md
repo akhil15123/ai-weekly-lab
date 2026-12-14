@@ -25,7 +25,7 @@ exhaustively.
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                 # 26 tests
+pytest -q                 # 42 tests
 python examples/demo.py   # same LM with and without the mask
 ```
 
@@ -46,9 +46,8 @@ different orders, spaces after colons, prices written as `"$12"`, an extra
 - On the remaining steps, the mask kept 89% of the LM's probability on
   average: it mostly agrees with the model and steps in only when the model
   is about to break the format.
-- Cost: about 1 ms per character, because each step re-parses the document
-  for every candidate character. Making that incremental is the first
-  roadmap item.
+- Cost: 0.02 ms per character with the compiled automaton and mask cache
+  (see below), against 1.2 ms for the reference parser.
 
 ## How the grammar works
 
@@ -69,6 +68,35 @@ integers (`minimum`, `maximum`, which prune digit prefixes: after `12` with a
 maximum of 120 only `0` may follow), numbers, booleans, null, `enum` and
 `const`. Output is compact JSON with no whitespace.
 
+## From parser to automaton
+
+The reference `Grammar` re-parses the whole prefix for every candidate
+character, so each step gets slower as the document grows. But a schema has
+a fixed nesting depth, so the language it describes is regular, and a
+finite automaton can recognise it one character at a time.
+
+`schemadec.automaton` compiles the schema into nodes in continuation-passing
+style: every node knows what follows it (a string node continues into the
+`,` or `}` after it, the last array item into `]`). A parse state is a set of
+`(node, payload)` pairs; payloads keep it small (a string's length so far,
+an integer's digits, an array's item count). `step(states, c)` advances by
+one character, whatever has come before.
+
+On top of that, `allowed()` caches the mask per state set (LRU). Decoding
+keeps returning to the same states (after every key, inside every enum), so
+96% of masks come from the cache.
+
+| engine (product schema, per character) | time |
+|--|--:|
+| reference parser, re-parse each step | 1.244 ms |
+| automaton | 0.052 ms |
+| automaton + mask cache | **0.021 ms** |
+
+Both engines give identical masks: the tests check the automaton against
+the parser on every prefix of real and deliberately broken documents, on
+thousands of random strings across nine schemas, and through full decodes
+from the same seed.
+
 ## What the tests check
 
 - Every prefix of a valid document is viable, and invalid documents (wrong
@@ -78,6 +106,8 @@ maximum of 120 only `0` may follow), numbers, booleans, null, `enum` and
 - **Random walks:** picking uniformly among allowed characters until the
   document is complete always yields text that `json.loads` accepts and an
   independent validator (`schemadec.validate`) passes.
+- The automaton agrees with the reference parser everywhere, decodes the
+  same text from the same seed, and its cached masks equal uncached ones.
 - Constrained LM samples always validate; unconstrained ones mostly don't.
 - The mask wins even against a model that always wants to write something
   else; end-of-document only appears when the document is complete.
@@ -87,6 +117,7 @@ maximum of 120 only `0` may follow), numbers, booleans, null, `enum` and
 ```
 src/schemadec/
   grammar.py   JSON-schema prefix matcher, viability and next-character masks
+  automaton.py the schema compiled to an incremental character automaton, mask cache
   validate.py  independent validator for parsed values
   lm.py        character n-gram LM over printable ASCII
   decode.py    unconstrained and constrained sampling, mask statistics
