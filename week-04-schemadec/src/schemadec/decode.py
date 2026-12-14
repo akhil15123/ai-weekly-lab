@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from .automaton import Automaton
 from .grammar import Grammar
 from .lm import ALPHABET, EOS, INDEX, encode
 
@@ -40,6 +41,14 @@ def mask_for(grammar: Grammar, text: str) -> np.ndarray:
     return m
 
 
+def automaton_mask(automaton: Automaton, states: frozenset) -> np.ndarray:
+    m = np.zeros(len(ALPHABET), dtype=bool)
+    for c in automaton.allowed(states, ALPHABET[:-1]):
+        m[INDEX[c]] = True
+    m[INDEX[EOS]] = automaton.complete(states)
+    return m
+
+
 def sample(lm, rng: np.random.Generator, prompt: str = "", max_chars: int = 400, temperature: float = 1.0) -> str:
     """Unconstrained: whatever the LM writes, up to the first newline."""
     ids = encode(EOS + prompt)
@@ -53,18 +62,24 @@ def sample(lm, rng: np.random.Generator, prompt: str = "", max_chars: int = 400,
     return text
 
 
-def constrained_sample(lm, grammar: Grammar, rng: np.random.Generator, prompt: str = "", max_chars: int = 400,
+def constrained_sample(lm, grammar: Grammar | Automaton, rng: np.random.Generator, prompt: str = "", max_chars: int = 400,
                        temperature: float = 1.0, stats: DecodeStats | None = None) -> str:
     """Sample with every step masked to characters the schema still allows.
 
     The LM's distribution is restricted to the allowed characters and
     renormalised, so the result always parses and matches the schema.
+
+    With an ``Automaton`` the parse state is carried from step to step, so a
+    step costs the same however long the document gets. A ``Grammar``
+    re-parses the prefix every step (the slower reference implementation).
     """
     st = stats if stats is not None else DecodeStats()
     ids = encode(EOS + prompt)
     text = ""
+    incremental = isinstance(grammar, Automaton)
+    states = grammar.start() if incremental else None
     for _ in range(max_chars):
-        m = mask_for(grammar, text)
+        m = automaton_mask(grammar, states) if incremental else mask_for(grammar, text)
         if not m.any():
             raise RuntimeError(f"dead end after {text!r}")
         p = lm.probs(ids)
@@ -80,4 +95,6 @@ def constrained_sample(lm, grammar: Grammar, rng: np.random.Generator, prompt: s
             return text
         text += c
         ids.append(INDEX[c])
+        if incremental:
+            states = grammar.step(states, c)
     raise RuntimeError(f"no complete document within {max_chars} characters")
