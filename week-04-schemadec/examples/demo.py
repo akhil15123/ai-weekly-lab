@@ -9,7 +9,7 @@ from collections import Counter
 
 import numpy as np
 
-from schemadec import CharNGram, DecodeStats, Grammar, constrained_sample, errors, sample
+from schemadec import Automaton, CharNGram, DecodeStats, Grammar, constrained_sample, errors, sample
 from schemadec.data import PRODUCT_SCHEMA, corpus
 
 N = 200
@@ -25,7 +25,7 @@ def check(text):
 
 def main():
     lm = CharNGram(corpus(), n=6)
-    g = Grammar(PRODUCT_SCHEMA)
+    g = Automaton(PRODUCT_SCHEMA)
     rng = np.random.default_rng(0)
 
     free = [sample(lm, rng) for _ in range(N)]
@@ -42,6 +42,16 @@ def main():
           f"{1000 * dt / st.steps:.2f} ms per character")
     print(f"  {st.forced / st.steps:.0%} of characters were forced by the schema")
     print(f"  on the rest, the schema kept {st.mean_kept_mass:.1%} of the LM's probability on average")
+    print("\nspeed per character, by engine (100 documents each):")
+    for name, engine in (("reference parser", Grammar(PRODUCT_SCHEMA)),
+                         ("automaton, no cache", Automaton(PRODUCT_SCHEMA, cache_size=0)),
+                         ("automaton + mask cache", Automaton(PRODUCT_SCHEMA))):
+        st2 = DecodeStats()
+        t0 = time.perf_counter()
+        for i in range(100):
+            constrained_sample(lm, engine, np.random.default_rng(i), stats=st2)
+        extra = f", cache hit rate {engine.hit_rate:.0%}" if isinstance(engine, Automaton) and engine.cache_size else ""
+        print(f"  {name:<24} {1000 * (time.perf_counter() - t0) / st2.steps:.3f} ms{extra}")
     print("\nexamples:")
     for t in fixed[:3]:
         print(" ", t)
