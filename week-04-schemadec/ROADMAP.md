@@ -7,7 +7,8 @@
 - [x] Precompile the grammar to a character automaton (DFA where possible) and cache masks per state
 - [ ] Token-level masks for a BPE vocabulary (multi-character tokens that cross grammar boundaries)
 - [ ] `anyOf` / `oneOf`, `additionalProperties: false` with any key order, and string `pattern`
-- [ ] Whitespace-tolerant mode and string escapes (`\"`, `\n`, `\uXXXX`)
+- [x] String escapes (`\"`, `\n`, `\uXXXX`), counted as one character each
+- [ ] Whitespace-tolerant mode (spaces and newlines between tokens)
 - [ ] Measure how much the mask distorts the LM's distribution (KL vs rejection sampling over full documents)
 - [ ] Number bounds and `multipleOf` for floats
 - [ ] Plug into a Hugging Face model through a logits processor

@@ -25,7 +25,7 @@ exhaustively.
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                 # 42 tests
+pytest -q                 # 70 tests
 python examples/demo.py   # same LM with and without the mask
 ```
 
@@ -63,7 +63,9 @@ text ran out while the value could still continue. From that:
 - The end-of-document token is allowed only when `text` is complete.
 
 Supported schema subset: objects (properties in declared order, `required`),
-arrays (`items`, `minItems`, `maxItems`), strings (`minLength`, `maxLength`),
+arrays (`items`, `minItems`, `maxItems`), strings (`minLength`, `maxLength`,
+and the JSON escapes `\" \\ \/ \b \f \n \r \t \uXXXX`, each counting as one character
+towards the length limits; lone surrogates are refused),
 integers (`minimum`, `maximum`, which prune digit prefixes: after `12` with a
 maximum of 120 only `0` may follow), numbers, booleans, null, `enum` and
 `const`. Output is compact JSON with no whitespace.
@@ -103,6 +105,9 @@ from the same seed.
   key order, bad enum, missing required field, out-of-range number, too many
   items, whitespace) are rejected.
 - Integer bounds prune prefixes correctly, including negatives.
+- String escapes: valid ones decode with `json.loads`, invalid ones (`\x`,
+  bad hex, lone surrogates) are refused, partial ones stay viable, and both
+  engines agree on thousands of random escape sequences.
 - **Random walks:** picking uniformly among allowed characters until the
   document is complete always yields text that `json.loads` accepts and an
   independent validator (`schemadec.validate`) passes.
