@@ -13,7 +13,7 @@ could still continue. Output is compact JSON (no whitespace).
 
 Supported schema subset: ``type`` object (``properties`` in declared order,
 ``required``), array (``items``, ``minItems``, ``maxItems``), string
-(``minLength``, ``maxLength``), integer (``minimum``, ``maximum``), number,
+(``minLength``, ``maxLength``, standard escapes), integer (``minimum``, ``maximum``), number,
 boolean, null, plus ``enum`` and ``const`` of any JSON values.
 """
 
@@ -26,6 +26,30 @@ END = -1  # sentinel: input ended while the value could still continue
 MAX_INT_DIGITS = 18
 MAX_FRACTION_DIGITS = 6
 STRING_CHARS = frozenset(chr(c) for c in range(32, 127)) - {'"', "\\"}
+SIMPLE_ESCAPES = frozenset('"\\/bfnrt')
+HEX = frozenset("0123456789abcdefABCDEF")
+ESCAPE_DONE = True
+
+
+def escape_step(pending: str, c: str):
+    """Advance an escape sequence after a backslash.
+
+    ``pending`` is "" right after the backslash, then "u", "uX", ... while a
+    \\uXXXX escape is being read. Returns the new pending string,
+    ``ESCAPE_DONE`` when the escape is complete, or None if ``c`` is invalid.
+    Lone surrogates (\\uD800-\\uDFFF) are refused so every escape decodes to
+    exactly one character.
+    """
+    if pending == "":
+        if c in SIMPLE_ESCAPES:
+            return ESCAPE_DONE
+        return "u" if c == "u" else None
+    if c not in HEX:
+        return None
+    if len(pending) == 2 and pending[1] in "dD" and c in "89abcdefABCDEF":
+        return None
+    nxt = pending + c
+    return ESCAPE_DONE if len(nxt) == 5 else nxt
 
 
 def dumps(value) -> str:
@@ -126,18 +150,31 @@ def m_string(schema: dict, s: str, i: int) -> Iterator[int]:
     if s[i] != '"':
         return
     lo, hi = schema.get("minLength", 0), schema.get("maxLength")
-    j = i + 1
+    n, j = 0, i + 1  # n counts decoded characters; an escape is one character
     while j < len(s) and s[j] != '"':
-        if s[j] not in STRING_CHARS:
+        if hi is not None and n >= hi:
             return
-        j += 1
-    content = s[i + 1: j]
-    if hi is not None and len(content) > hi:
-        return
+        if s[j] == "\\":
+            pending, j = "", j + 1
+            while True:
+                if j == len(s):
+                    yield END
+                    return
+                pending = escape_step(pending, s[j])
+                j += 1
+                if pending is None:
+                    return
+                if pending is ESCAPE_DONE:
+                    break
+        elif s[j] not in STRING_CHARS:
+            return
+        else:
+            j += 1
+        n += 1
     if j == len(s):
         yield END
         return
-    if len(content) >= lo:
+    if n >= lo:
         yield j + 1
 
 

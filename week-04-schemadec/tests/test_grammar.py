@@ -62,7 +62,7 @@ def test_negative_integers_and_numbers():
 
 def test_strings_enums_consts_and_literals():
     assert complete(Grammar({"type": "string"}), '"a b,c"')
-    assert not Grammar({"type": "string"}).status('"a\\')[0]  # no escapes in v0.1
+    assert not Grammar({"type": "string"}).status('"a\\x')[0]  # not a JSON escape
     e = Grammar({"enum": ["red", 3, None]})
     assert complete(e, '"red"') and complete(e, "3") and complete(e, "null")
     assert not e.status('"blue')[0]

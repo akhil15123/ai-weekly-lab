@@ -17,7 +17,8 @@ from __future__ import annotations
 import json
 from collections import OrderedDict
 
-from .grammar import MAX_FRACTION_DIGITS, MAX_INT_DIGITS, STRING_CHARS, _overlaps, _reachable
+from .grammar import (ESCAPE_DONE, MAX_FRACTION_DIGITS, MAX_INT_DIGITS, STRING_CHARS, _overlaps, _reachable,
+                      escape_step)
 
 DIGITS = "0123456789"
 
@@ -77,7 +78,7 @@ class Alt(Node):
 
 
 class Str(Node):
-    """payload -1 before the opening quote, else the number of characters so far (capped)."""
+    """payload -1 before the opening quote, else (characters so far, capped; escape in progress or None)."""
 
     def __init__(self, lo: int, hi: int | None, nxt: Node):
         self.lo, self.hi, self.nxt = lo, hi, nxt
@@ -86,13 +87,25 @@ class Str(Node):
     def enter(self):
         return [(self, -1)]
 
-    def step(self, n, c):
-        if n == -1:
-            return [(self, 0)] if c == '"' else []
+    def step(self, payload, c):
+        if payload == -1:
+            return [(self, (0, None))] if c == '"' else []
+        n, pending = payload
+        if pending is not None:
+            nxt = escape_step(pending, c)
+            if nxt is None:
+                return []
+            if nxt is ESCAPE_DONE:
+                return [(self, (min(n + 1, self.cap), None))]
+            return [(self, (n, nxt))]
         if c == '"':
             return self.nxt.enter() if n >= self.lo else []
-        if c in STRING_CHARS and (self.hi is None or n < self.hi):
-            return [(self, min(n + 1, self.cap))]
+        if self.hi is not None and n >= self.hi:
+            return []
+        if c == "\\":
+            return [(self, (n, ""))]
+        if c in STRING_CHARS:
+            return [(self, (min(n + 1, self.cap), None))]
         return []
 
 
