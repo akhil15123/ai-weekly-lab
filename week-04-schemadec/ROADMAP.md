@@ -9,6 +9,7 @@
 - [ ] `anyOf` / `oneOf`, `additionalProperties: false` with any key order, and string `pattern`
 - [x] String escapes (`\"`, `\n`, `\uXXXX`), counted as one character each
 - [ ] Whitespace-tolerant mode (spaces and newlines between tokens)
-- [ ] Measure how much the mask distorts the LM's distribution (KL vs rejection sampling over full documents)
+- [x] Measure how much the mask distorts the LM's distribution (KL vs rejection sampling over full documents)
 - [ ] Number bounds and `multipleOf` for floats
 - [ ] Plug into a Hugging Face model through a logits processor
+- [ ] Reduce the distortion: importance resampling of masked samples by P_LM / P_mask, or lookahead

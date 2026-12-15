@@ -25,8 +25,9 @@ exhaustively.
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                 # 70 tests
+pytest -q                 # 76 tests
 python examples/demo.py   # same LM with and without the mask
+python examples/distortion.py  # how far masking moves the model, exactly
 ```
 
 ## Results
@@ -99,6 +100,39 @@ the parser on every prefix of real and deliberately broken documents, on
 thousands of random strings across nine schemas, and through full decodes
 from the same seed.
 
+## What masking costs: distortion
+
+Masking guarantees a valid document, but it is not the model's own idea of
+a valid document. That would be P(doc | valid), the LM's distribution
+restricted to valid documents and renormalised as a whole. Rejection
+sampling draws from it exactly, but here only 0.02% to 0.3% of free samples
+are valid. Masking renormalises one character at a time instead, which is a
+different distribution.
+
+For schemas with a finite set of documents, `schemadec.distortion.measure`
+lists every one and computes both distributions exactly
+(`python examples/distortion.py`):
+
+| schema | documents | P(valid) under the LM | TV | KL (nats) |
+|--|--:|--:|--:|--:|
+| category only | 5 | 3.0e-03 | 0.045 | 0.005 |
+| stock 0 to 20 | 21 | 2.1e-04 | 0.770 | 1.600 |
+| category + tags + in_sale | 480 | 3.5e-03 | 0.797 | 1.937 |
+
+When the schema only picks among values, as with category alone, masking
+is nearly faithful. When it cuts the model off mid-plan, it is not. After
+`{"category":"outdoor"` the model wants to write `,"price"`. The mask keeps
+the comma, since most of the model's mass is there, and then has to force a
+field the model never wanted (`tags` or `in_sale`). The model's own
+preference among valid documents is to close the object right there: 0.205
+for `{"category":"outdoor"}` versus 0.018 under masking. Likewise, stock in
+the training data is usually three digits, so masking keeps adding digits,
+whereas the model, judging whole documents, would rather stop at `8`.
+
+Masking is greedy: it never revisits a choice the schema later punishes.
+Fixes such as lookahead or sampling-importance-resampling are on the
+roadmap.
+
 ## What the tests check
 
 - Every prefix of a valid document is viable, and invalid documents (wrong
@@ -114,6 +148,9 @@ from the same seed.
 - The automaton agrees with the reference parser everywhere, decodes the
   same text from the same seed, and its cached masks equal uncached ones.
 - Constrained LM samples always validate; unconstrained ones mostly don't.
+- The distortion measurement enumerates finite languages correctly, refuses
+  infinite ones, and its exact masked probabilities match sampling
+  frequencies.
 - The mask wins even against a model that always wants to write something
   else; end-of-document only appears when the document is complete.
 
@@ -123,6 +160,7 @@ from the same seed.
 src/schemadec/
   grammar.py   JSON-schema prefix matcher, viability and next-character masks
   automaton.py the schema compiled to an incremental character automaton, mask cache
+  distortion.py exact masked vs conditional distributions on finite schemas
   validate.py  independent validator for parsed values
   lm.py        character n-gram LM over printable ASCII
   decode.py    unconstrained and constrained sampling, mask statistics
