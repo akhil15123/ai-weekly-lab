@@ -58,3 +58,16 @@ def test_lm_log_prob_is_the_chain_rule_including_end_of_document(lm):
         manual += np.log(lm.probs(ids)[INDEX[c]])
         ids.append(INDEX[c])
     assert lm_log_prob(lm, doc) == pytest.approx(manual)
+
+
+def test_resampled_distribution_interpolates_masked_and_conditional(lm):
+    from schemadec.distortion import resampled_distribution
+
+    d = measure(lm, {"type": "object", "properties": {"stock": {"type": "integer", "minimum": 0, "maximum": 20}},
+                     "required": ["stock"]})
+    rng = np.random.default_rng(0)
+    one = resampled_distribution(d, 1, rng, trials=50_000)
+    many = resampled_distribution(d, 64, rng, trials=50_000)
+    assert 0.5 * np.abs(one - d.masked).sum() < 0.02          # k = 1 is plain masked sampling
+    assert 0.5 * np.abs(many - d.conditional).sum() < 0.5 * d.tv  # large k halves the distance or better
+    assert np.isclose(many.sum(), 1)
