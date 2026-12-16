@@ -66,24 +66,40 @@ def constrained_sample(lm, grammar: Grammar | Automaton, rng: np.random.Generato
                        temperature: float = 1.0, stats: DecodeStats | None = None) -> str:
     """Sample with every step masked to characters the schema still allows.
 
+    See ``constrained_sample_weighted`` for the details; this returns only the text.
+    """
+    return constrained_sample_weighted(lm, grammar, rng, prompt, max_chars, temperature, stats)[0]
+
+
+def constrained_sample_weighted(lm, grammar: Grammar | Automaton, rng: np.random.Generator, prompt: str = "",
+                                max_chars: int = 400, temperature: float = 1.0,
+                                stats: DecodeStats | None = None) -> tuple[str, float]:
+    """Masked sampling that also returns the document's log importance weight.
+
     The LM's distribution is restricted to the allowed characters and
     renormalised, so the result always parses and matches the schema.
 
     With an ``Automaton`` the parse state is carried from step to step, so a
     step costs the same however long the document gets. A ``Grammar``
     re-parses the prefix every step (the slower reference implementation).
+
+    The weight is log P_LM(doc) - log P_mask(doc), which telescopes to the sum
+    of log(kept mass) over the steps: how much probability the mask had to
+    throw away to produce this document. It is exact at temperature 1.
     """
     st = stats if stats is not None else DecodeStats()
     ids = encode(EOS + prompt)
     text = ""
     incremental = isinstance(grammar, Automaton)
     states = grammar.start() if incremental else None
+    log_weight = 0.0
     for _ in range(max_chars):
         m = automaton_mask(grammar, states) if incremental else mask_for(grammar, text)
         if not m.any():
             raise RuntimeError(f"dead end after {text!r}")
         p = lm.probs(ids)
         kept = float(p[m].sum())
+        log_weight += np.log(kept)
         st.steps += 1
         if m.sum() > 1:
             st.kept_mass.append(kept)
@@ -92,7 +108,7 @@ def constrained_sample(lm, grammar: Grammar | Automaton, rng: np.random.Generato
         q = np.where(m, p, 0.0) / kept
         c = ALPHABET[_pick(q, rng, temperature)]
         if c == EOS:
-            return text
+            return text, float(log_weight)
         text += c
         ids.append(INDEX[c])
         if incremental:
