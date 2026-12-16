@@ -114,3 +114,37 @@ def constrained_sample_weighted(lm, grammar: Grammar | Automaton, rng: np.random
         if incremental:
             states = grammar.step(states, c)
     raise RuntimeError(f"no complete document within {max_chars} characters")
+
+
+@dataclass
+class ResampleStats:
+    draws: int = 0
+    ess: list[float] = field(default_factory=list)  # effective sample size of each batch
+
+    @property
+    def mean_ess(self) -> float:
+        return float(np.mean(self.ess)) if self.ess else 0.0
+
+
+def importance_resample(lm, grammar: Grammar | Automaton, rng: np.random.Generator, k: int = 8, prompt: str = "",
+                        max_chars: int = 400, stats: ResampleStats | None = None) -> str:
+    """Draw ``k`` masked documents and keep one in proportion to P_LM / P_mask.
+
+    Sampling-importance-resampling: masked sampling is the proposal, the
+    LM's own distribution over valid documents is the target. The result is
+    still always valid, and as ``k`` grows its distribution approaches
+    P_LM(doc | valid) instead of the greedy masked one. Costs k decodes.
+    """
+    if k < 1:
+        raise ValueError("k must be >= 1")
+    st = stats if stats is not None else ResampleStats()
+    docs, logw = [], []
+    for _ in range(k):
+        d, w = constrained_sample_weighted(lm, grammar, rng, prompt, max_chars)
+        docs.append(d)
+        logw.append(w)
+    w = np.exp(np.array(logw) - max(logw))
+    w /= w.sum()
+    st.draws += k
+    st.ess.append(float(1.0 / np.sum(w ** 2)))
+    return docs[int(rng.choice(k, p=w))]
