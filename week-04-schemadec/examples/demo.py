@@ -42,6 +42,14 @@ def main():
           f"{1000 * dt / st.steps:.2f} ms per character")
     print(f"  {st.forced / st.steps:.0%} of characters were forced by the schema")
     print(f"  on the rest, the schema kept {st.mean_kept_mass:.1%} of the LM's probability on average")
+    print("\ncompact vs whitespace-tolerant schema (200 documents each):")
+    for ws in (0, 1):
+        st3 = DecodeStats()
+        engine = Automaton(PRODUCT_SCHEMA, whitespace=ws)
+        docs = [constrained_sample(lm, engine, np.random.default_rng(i), stats=st3) for i in range(N)]
+        spaced = sum('": ' in d for d in docs)
+        print(f"  whitespace={ws}: {sum(not check(t) for t in docs)}/{N} valid, LM mass kept {st3.mean_kept_mass:.1%}, "
+              f"forced {st3.forced / st3.steps:.0%}, {spaced} written with spaces")
     print("\nspeed per character, by engine (100 documents each):")
     for name, engine in (("reference parser", Grammar(PRODUCT_SCHEMA)),
                          ("automaton, no cache", Automaton(PRODUCT_SCHEMA, cache_size=0)),
