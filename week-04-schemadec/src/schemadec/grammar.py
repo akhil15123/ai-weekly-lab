@@ -9,12 +9,13 @@ that into a mask over an alphabet.
 The matcher is a backtracking recursive-descent parser written with
 generators. ``match(schema, s, i)`` yields every position j where a value
 matching ``schema`` can end, plus ``END`` if the input ran out while the value
-could still continue. Output is compact JSON (no whitespace).
+could still continue.
 
 Supported schema subset: ``type`` object (``properties`` in declared order,
 ``required``), array (``items``, ``minItems``, ``maxItems``), string
 (``minLength``, ``maxLength``, standard escapes), integer (``minimum``, ``maximum``), number,
-boolean, null, plus ``enum`` and ``const`` of any JSON values.
+boolean, null, plus ``enum`` and ``const`` of any JSON values. Output is
+compact JSON unless ``whitespace`` allows spaces or tabs between tokens.
 """
 
 from __future__ import annotations
@@ -178,7 +179,29 @@ def m_string(schema: dict, s: str, i: int) -> Iterator[int]:
         yield j + 1
 
 
-def m_array(schema: dict, s: str, i: int) -> Iterator[int]:
+WS_CHARS = " \t"
+
+
+def gap(s: str, i: int, ws: int) -> Iterator[int]:
+    """Up to ``ws`` whitespace characters between two tokens (0 means compact JSON)."""
+    yield i
+    k = i
+    while k < len(s) and k - i < ws and s[k] in WS_CHARS:
+        k += 1
+        yield k
+
+
+def then(positions: Iterator[int], rest) -> Iterator[int]:
+    """Feed every end position into ``rest``; pass ``END`` straight through."""
+    for j in positions:
+        if j == END:
+            yield END
+        else:
+            yield from rest(j)
+
+
+def m_array(schema: dict, s: str, i: int, ws: int = 0) -> Iterator[int]:
+    """'[' gap (item gap (',' gap item gap)*)? ']'"""
     item = schema.get("items", {})
     lo, hi = schema.get("minItems", 0), schema.get("maxItems")
 
@@ -186,30 +209,22 @@ def m_array(schema: dict, s: str, i: int) -> Iterator[int]:
         if count >= lo:
             yield from lit(s, j, "]")
         if hi is None or count < hi:
-            for k in lit(s, j, ","):
-                if k == END:
-                    yield END
-                else:
-                    yield from items(k, count)
+            yield from then(lit(s, j, ","), lambda k: then(gap(s, k, ws), lambda g: items(g, count)))
 
     def items(j: int, count: int) -> Iterator[int]:
-        for k in match(item, s, j):
-            if k == END:
-                yield END
-            else:
-                yield from after_item(k, count + 1)
+        yield from then(match(item, s, j, ws), lambda k: then(gap(s, k, ws), lambda g: after_item(g, count + 1)))
 
-    for j in lit(s, i, "["):
-        if j == END:
-            yield END
-            continue
+    def body(j: int) -> Iterator[int]:
         if lo == 0:
             yield from lit(s, j, "]")
         if hi is None or hi > 0:
             yield from items(j, 0)
 
+    yield from then(lit(s, i, "["), lambda j: then(gap(s, j, ws), body))
 
-def m_object(schema: dict, s: str, i: int) -> Iterator[int]:
+
+def m_object(schema: dict, s: str, i: int, ws: int = 0) -> Iterator[int]:
+    """'{' gap (each included property: [',' gap] key gap ':' gap value gap) '}'"""
     props = list(schema.get("properties", {}).items())
     required = set(schema.get("required", []))
 
@@ -218,37 +233,40 @@ def m_object(schema: dict, s: str, i: int) -> Iterator[int]:
             yield from lit(s, j, "}")
             return
         name, sub = props[idx]
-        for a in lit(s, j, ("" if first else ",") + dumps(name) + ":"):
-            if a == END:
-                yield END
-                continue
-            for b in match(sub, s, a):
-                if b == END:
+
+        def key(k: int) -> Iterator[int]:
+            for a in lit(s, k, dumps(name)):
+                if a == END:
                     yield END
-                else:
-                    yield from rest(b, idx + 1, False)
+                    continue
+                for b in gap(s, a, ws):
+                    yield from then(lit(s, b, ":"), lambda c: then(gap(s, c, ws), value))
+
+        def value(d: int) -> Iterator[int]:
+            yield from then(match(sub, s, d, ws), lambda e: then(gap(s, e, ws), lambda f: rest(f, idx + 1, False)))
+
+        if first:
+            yield from key(j)
+        else:
+            yield from then(lit(s, j, ","), lambda k: then(gap(s, k, ws), key))
         if name not in required:
             yield from rest(j, idx + 1, first)
 
-    for j in lit(s, i, "{"):
-        if j == END:
-            yield END
-        else:
-            yield from rest(j, 0, True)
+    yield from then(lit(s, i, "{"), lambda j: then(gap(s, j, ws), lambda k: rest(k, 0, True)))
 
 
 TYPES = {
     "object": m_object,
     "array": m_array,
-    "string": m_string,
-    "integer": m_integer,
-    "number": m_number,
-    "boolean": lambda sc, s, i: (j for t in ("true", "false") for j in lit(s, i, t)),
-    "null": lambda sc, s, i: lit(s, i, "null"),
+    "string": lambda sc, s, i, ws: m_string(sc, s, i),
+    "integer": lambda sc, s, i, ws: m_integer(sc, s, i),
+    "number": lambda sc, s, i, ws: m_number(sc, s, i),
+    "boolean": lambda sc, s, i, ws: (j for t in ("true", "false") for j in lit(s, i, t)),
+    "null": lambda sc, s, i, ws: lit(s, i, "null"),
 }
 
 
-def match(schema: dict, s: str, i: int) -> Iterator[int]:
+def match(schema: dict, s: str, i: int, ws: int = 0) -> Iterator[int]:
     if "const" in schema:
         yield from lit(s, i, dumps(schema["const"]))
         return
@@ -259,18 +277,23 @@ def match(schema: dict, s: str, i: int) -> Iterator[int]:
     t = schema.get("type")
     if t not in TYPES:
         raise ValueError(f"unsupported schema type: {t!r}")
-    yield from TYPES[t](schema, s, i)
+    yield from TYPES[t](schema, s, i, ws)
 
 
 class Grammar:
-    def __init__(self, schema: dict):
+    """``whitespace``: how many spaces/tabs may sit between two tokens (0 = compact JSON)."""
+
+    def __init__(self, schema: dict, whitespace: int = 0):
+        if whitespace < 0:
+            raise ValueError("whitespace must be >= 0")
         self.schema = schema
+        self.whitespace = whitespace
         self.status("")  # fail fast on unsupported schemas
 
     def status(self, text: str) -> tuple[bool, bool]:
         """(viable, complete): can ``text`` still become valid, and is it already?"""
         viable = complete = False
-        for j in match(self.schema, text, 0):
+        for j in match(self.schema, text, 0, self.whitespace):
             if j == END:
                 viable = True
             elif j == len(text):

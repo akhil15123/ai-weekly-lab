@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 from collections import OrderedDict
 
-from .grammar import (ESCAPE_DONE, MAX_FRACTION_DIGITS, MAX_INT_DIGITS, STRING_CHARS, _overlaps, _reachable,
+from .grammar import (ESCAPE_DONE, WS_CHARS, MAX_FRACTION_DIGITS, MAX_INT_DIGITS, STRING_CHARS, _overlaps, _reachable,
                       escape_step)
 
 DIGITS = "0123456789"
@@ -173,7 +173,22 @@ class Num(Node):
         return []
 
 
-def compile_schema(schema: dict, nxt: Node) -> Node:
+class Gap(Node):
+    """Up to ``cap`` spaces or tabs, then ``nxt``. payload: whitespace characters read so far."""
+
+    def __init__(self, cap: int, nxt: Node):
+        self.cap, self.nxt = cap, nxt
+
+    def enter(self):
+        return [(self, 0)] + self.nxt.enter()
+
+    def step(self, n, c):
+        if c in WS_CHARS and n < self.cap:
+            return [(self, n + 1)] + self.nxt.enter()
+        return []
+
+
+def compile_schema(schema: dict, nxt: Node, ws: int = 0) -> Node:
     if "const" in schema:
         return Lit(json.dumps(schema["const"], separators=(",", ":")), nxt)
     if "enum" in schema:
@@ -190,13 +205,18 @@ def compile_schema(schema: dict, nxt: Node) -> Node:
     if t == "null":
         return Lit("null", nxt)
     if t == "array":
-        return _array(schema, nxt)
+        return _array(schema, nxt, ws)
     if t == "object":
-        return _object(schema, nxt)
+        return _object(schema, nxt, ws)
     raise ValueError(f"unsupported schema type: {t!r}")
 
 
-def _array(schema: dict, nxt: Node) -> Node:
+def _gap(ws: int, nxt: Node) -> Node:
+    return Gap(ws, nxt) if ws else nxt
+
+
+def _array(schema: dict, nxt: Node, ws: int) -> Node:
+    """'[' gap (item gap (',' gap item gap)*)? ']'"""
     item = schema.get("items", {})
     lo, hi = schema.get("minItems", 0), schema.get("maxItems")
     cap = hi if hi is not None else lo
@@ -211,8 +231,8 @@ def _array(schema: dict, nxt: Node) -> Node:
             if done >= lo:
                 options.append(Lit("]", nxt))
             if hi is None or done < hi:
-                options.append(Lit(",", Lazy(lambda d=done: item_node(d))))
-            item_at[key] = compile_schema(item, Alt(options))
+                options.append(Lit(",", _gap(ws, Lazy(lambda d=done: item_node(d)))))
+            item_at[key] = compile_schema(item, _gap(ws, Alt(options)), ws)
         return item_at[key]
 
     first = []
@@ -220,10 +240,11 @@ def _array(schema: dict, nxt: Node) -> Node:
         first.append(Lit("]", nxt))
     if hi is None or hi > 0:
         first.append(Lazy(lambda: item_node(0)))
-    return Lit("[", Alt(first))
+    return Lit("[", _gap(ws, Alt(first)))
 
 
-def _object(schema: dict, nxt: Node) -> Node:
+def _object(schema: dict, nxt: Node, ws: int) -> Node:
+    """'{' gap (each included property: [',' gap] key gap ':' gap value gap) '}'"""
     props = list(schema.get("properties", {}).items())
     required = set(schema.get("required", []))
     memo: dict[tuple[int, bool], Node] = {}
@@ -234,27 +255,34 @@ def _object(schema: dict, nxt: Node) -> Node:
                 memo[(idx, first)] = Lit("}", nxt)
             else:
                 name, sub = props[idx]
-                key = ("" if first else ",") + json.dumps(name) + ":"
-                options = [Lit(key, compile_schema(sub, Lazy(lambda: cont(idx + 1, False))))]
+                after = _gap(ws, Lazy(lambda: cont(idx + 1, False)))
+                key = Lit(json.dumps(name), _gap(ws, Lit(":", _gap(ws, compile_schema(sub, after, ws)))))
+                options = [key if first else Lit(",", _gap(ws, key))]
                 if name not in required:
                     options.append(Lazy(lambda: cont(idx + 1, first)))
                 memo[(idx, first)] = Alt(options)
         return memo[(idx, first)]
 
-    return Lit("{", Lazy(lambda: cont(0, True)))
+    return Lit("{", _gap(ws, Lazy(lambda: cont(0, True))))
 
 
 class Automaton:
     """Incremental recogniser: ``start()``, then ``step(states, c)`` per character.
+
+    ``whitespace`` is how many spaces or tabs may sit between two tokens
+    (0 = compact JSON), with the same meaning as in ``Grammar``.
 
     ``allowed`` results are cached per state set (LRU, ``cache_size`` entries):
     decoding revisits the same states constantly (after every key, inside
     every enum), so most masks are computed once.
     """
 
-    def __init__(self, schema: dict, cache_size: int = 4096):
+    def __init__(self, schema: dict, cache_size: int = 4096, whitespace: int = 0):
+        if whitespace < 0:
+            raise ValueError("whitespace must be >= 0")
+        self.whitespace = whitespace
         self.final = Final()
-        self.root = compile_schema(schema, self.final)
+        self.root = compile_schema(schema, self.final, whitespace)
         self.cache_size = cache_size
         self._cache: OrderedDict = OrderedDict()
         self.hits = self.misses = 0
