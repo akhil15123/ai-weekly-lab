@@ -25,7 +25,7 @@ exhaustively.
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                 # 81 tests
+pytest -q                 # 104 tests
 python examples/demo.py   # same LM with and without the mask
 python examples/distortion.py  # how far masking moves the model, exactly
 ```
@@ -69,7 +69,9 @@ and the JSON escapes `\" \\ \/ \b \f \n \r \t \uXXXX`, each counting as one char
 towards the length limits; lone surrogates are refused),
 integers (`minimum`, `maximum`, which prune digit prefixes: after `12` with a
 maximum of 120 only `0` may follow), numbers, booleans, null, `enum` and
-`const`. Output is compact JSON with no whitespace.
+`const`. By default output is compact JSON. With `whitespace=n` (on both
+`Grammar` and `Automaton`), up to n spaces or tabs may sit between any two
+tokens, as in `{"a": 1, "b": [ null ]}`.
 
 ## From parser to automaton
 
@@ -152,12 +154,29 @@ product schemas, and about 5,000 for stock. Live runs of
 `importance_resample` give the same curve (0.81, 0.64, 0.23 at k = 1, 4, 16
 on the 480-document schema).
 
+## Letting the model keep its style
+
+A third of the training records are written with `", "` and `": "`. In
+compact mode the mask has to strip those spaces out, overruling the model
+at every separator. Allowing one space between tokens (`whitespace=1`) lets
+the model write the way it learned (200 documents each):
+
+| schema mode | valid | LM mass kept on free steps | forced steps | written with spaces |
+|--|--:|--:|--:|--:|
+| compact | 200/200 | 88.6% | 71% | 0 |
+| `whitespace=1` | 200/200 | 92.2% | 54% | 188 |
+
+Same validity, less interference. A looser grammar that matches the
+model's habits is a cheap way to reduce distortion.
+
 ## What the tests check
 
 - Every prefix of a valid document is viable, and invalid documents (wrong
   key order, bad enum, missing required field, out-of-range number, too many
   items, whitespace) are rejected.
 - Integer bounds prune prefixes correctly, including negatives.
+- Whitespace mode accepts spaces and tabs only between tokens and up to the
+  limit, both engines agree on it, and compact mode still rejects spaces.
 - String escapes: valid ones decode with `json.loads`, invalid ones (`\x`,
   bad hex, lone surrogates) are refused, partial ones stay viable, and both
   engines agree on thousands of random escape sequences.
