@@ -25,7 +25,7 @@ exhaustively.
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                 # 76 tests
+pytest -q                 # 81 tests
 python examples/demo.py   # same LM with and without the mask
 python examples/distortion.py  # how far masking moves the model, exactly
 ```
@@ -130,8 +130,27 @@ the training data is usually three digits, so masking keeps adding digits,
 whereas the model, judging whole documents, would rather stop at `8`.
 
 Masking is greedy: it never revisits a choice the schema later punishes.
-Fixes such as lookahead or sampling-importance-resampling are on the
-roadmap.
+
+### Fixing it with importance resampling
+
+Each masked document comes with an exact correction factor: P_LM(doc) /
+P_mask(doc) is the product, over the steps, of the probability mass the
+mask kept. `importance_resample(lm, schema, rng, k)` draws k masked
+documents and keeps one in proportion to that weight. Every candidate is
+valid, so the result is too, and as k grows the output approaches the LM's
+own P(doc | valid). TV to that target, computed on the enumerated documents:
+
+| schema | k = 1 | 2 | 4 | 8 | 16 | 32 |
+|--|--:|--:|--:|--:|--:|--:|
+| category only | 0.043 | 0.021 | 0.011 | 0.006 | 0.005 | 0.002 |
+| stock 0 to 20 | 0.771 | 0.603 | 0.369 | 0.180 | 0.098 | 0.059 |
+| category + tags + in_sale | 0.796 | 0.727 | 0.611 | 0.433 | 0.235 | 0.087 |
+
+The cost is k decodes per document, which is still cheap next to rejection
+sampling: that needs about 300 free samples per valid document for the
+product schemas, and about 5,000 for stock. Live runs of
+`importance_resample` give the same curve (0.81, 0.64, 0.23 at k = 1, 4, 16
+on the 480-document schema).
 
 ## What the tests check
 
@@ -151,6 +170,8 @@ roadmap.
 - The distortion measurement enumerates finite languages correctly, refuses
   infinite ones, and its exact masked probabilities match sampling
   frequencies.
+- Importance weights equal log P_LM - log P_mask exactly, resampled documents
+  are valid, and more draws move the output closer to the conditional.
 - The mask wins even against a model that always wants to write something
   else; end-of-document only appears when the document is complete.
 
