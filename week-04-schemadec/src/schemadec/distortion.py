@@ -97,3 +97,21 @@ def measure(lm, schema: dict, max_len: int = 200) -> Distortion:
     tv = 0.5 * float(np.abs(cond - masked).sum())
     kl = float(np.sum(cond * (np.log(np.maximum(cond, 1e-300)) - mask_lp)))
     return Distortion(len(docs), valid_mass, tv, kl, docs, cond, masked)
+
+
+def resampled_distribution(d: Distortion, k: int, rng: np.random.Generator, trials: int = 200_000) -> np.ndarray:
+    """Distribution of importance resampling with ``k`` draws, simulated over the exact enumerated documents.
+
+    Each trial draws k documents from the masked distribution and keeps one in
+    proportion to conditional / masked, the same rule ``importance_resample``
+    applies to live samples. Working on the enumerated probabilities makes
+    this fast enough for hundreds of thousands of trials.
+    """
+    masked = d.masked / d.masked.sum()
+    draws = rng.choice(len(masked), size=(trials, k), p=masked)
+    w = d.conditional[draws] / masked[draws]
+    w /= w.sum(axis=1, keepdims=True)
+    u = rng.random((trials, 1))
+    pick = (np.cumsum(w, axis=1) < u).sum(axis=1).clip(max=k - 1)
+    chosen = draws[np.arange(trials), pick]
+    return np.bincount(chosen, minlength=len(masked)) / trials
