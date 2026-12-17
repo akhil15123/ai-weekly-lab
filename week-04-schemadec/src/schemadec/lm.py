@@ -25,15 +25,20 @@ def decode(ids: Sequence[int]) -> str:
     return "".join(ALPHABET[i] for i in ids)
 
 
-class CharNGram:
-    def __init__(self, documents: Sequence[str], n: int = 6, k: float = 0.01):
+class NGram:
+    """Add-k smoothed n-gram over integer ids, with backoff to shorter contexts.
+
+    ``sequences`` are already-encoded documents, each starting and ending with
+    the end-of-document id.
+    """
+
+    def __init__(self, sequences: Sequence[Sequence[int]], vocab_size: int, n: int = 6, k: float = 0.01):
         if n < 1:
             raise ValueError("n must be >= 1")
         self.n, self.k = n, k
-        self.vocab_size = len(ALPHABET)
+        self.vocab_size = vocab_size
         counts: dict[tuple[int, ...], np.ndarray] = defaultdict(lambda: np.zeros(self.vocab_size))
-        for doc in documents:
-            ids = encode(EOS + doc + EOS)
+        for ids in sequences:
             for i in range(1, len(ids)):
                 for order in range(n):  # store every order so backoff has real statistics
                     if order > i:
@@ -47,3 +52,10 @@ class CharNGram:
             ctx = ctx[1:]
         c = self.counts.get(ctx, np.zeros(self.vocab_size)) + self.k
         return c / c.sum()
+
+
+class CharNGram(NGram):
+    """Character n-gram over ``ALPHABET``."""
+
+    def __init__(self, documents: Sequence[str], n: int = 6, k: float = 0.01):
+        super().__init__([encode(EOS + doc + EOS) for doc in documents], len(ALPHABET), n, k)
