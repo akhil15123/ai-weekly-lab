@@ -14,7 +14,7 @@ could still continue.
 Supported schema subset: ``type`` object (``properties`` in declared order,
 ``required``), array (``items``, ``minItems``, ``maxItems``), string
 (``minLength``, ``maxLength``, standard escapes), integer (``minimum``, ``maximum``), number,
-boolean, null, plus ``enum`` and ``const`` of any JSON values. Output is
+boolean, null, plus ``enum`` and ``const`` of any JSON values, and ``anyOf``. Output is
 compact JSON unless ``whitespace`` allows spaces or tabs between tokens.
 """
 
@@ -267,6 +267,10 @@ TYPES = {
 
 
 def match(schema: dict, s: str, i: int, ws: int = 0) -> Iterator[int]:
+    if "anyOf" in schema:
+        for sub in schema["anyOf"]:
+            yield from match(sub, s, i, ws)
+        return
     if "const" in schema:
         yield from lit(s, i, dumps(schema["const"]))
         return

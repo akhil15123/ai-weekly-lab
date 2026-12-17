@@ -8,6 +8,9 @@ from __future__ import annotations
 
 
 def errors(schema: dict, value, path: str = "$") -> list[str]:
+    if "anyOf" in schema:
+        branches = [errors(sub, value, path) for sub in schema["anyOf"]]
+        return [] if any(not b for b in branches) else [f"{path}: matches no anyOf branch"]
     if "const" in schema:
         return [] if value == schema["const"] and type(value) is type(schema["const"]) else [f"{path}: != const"]
     if "enum" in schema:

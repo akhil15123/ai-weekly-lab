@@ -189,6 +189,8 @@ class Gap(Node):
 
 
 def compile_schema(schema: dict, nxt: Node, ws: int = 0) -> Node:
+    if "anyOf" in schema:
+        return Alt([compile_schema(sub, nxt, ws) for sub in schema["anyOf"]])
     if "const" in schema:
         return Lit(json.dumps(schema["const"], separators=(",", ":")), nxt)
     if "enum" in schema:
