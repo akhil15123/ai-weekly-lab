@@ -25,9 +25,10 @@ exhaustively.
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                 # 104 tests
+pytest -q                 # 110 tests
 python examples/demo.py   # same LM with and without the mask
 python examples/distortion.py  # how far masking moves the model, exactly
+python examples/tokens.py      # character vs BPE-token decoding
 ```
 
 ## Results
@@ -169,6 +170,29 @@ the model write the way it learned (200 documents each):
 Same validity, less interference. A looser grammar that matches the
 model's habits is a cheap way to reduce distortion.
 
+## Token-level masks
+
+Real models emit multi-character tokens, and BPE happily learns tokens that
+straddle JSON structure: `","category":"` closes one value, writes a key and
+opens the next value in one step. Character masks don't apply to those
+directly, but the automaton makes token masks simple: a token is allowed if
+stepping through all of its characters leaves a live state.
+`schemadec.tokens` trains a small BPE on the corpus, fits a token n-gram,
+and caches a token mask per automaton state (`python examples/tokens.py`, 200
+documents each):
+
+| vocabulary | valid | decode steps per document | ms per document | mask cache hits |
+|--|--:|--:|--:|--:|
+| characters (96) | 200/200 | 89.7 | 3.12 | 98% |
+| BPE, 196 tokens | 200/200 | 31.9 | 1.15 | 95% |
+| BPE, 396 tokens | 200/200 | 19.2 | 1.60 | 91% |
+
+Tokens cut the number of model steps by 3 to 5x. A bigger vocabulary costs
+more per mask, since every token is walked through the automaton on a cache
+miss, so the cache matters more as vocabularies grow. Real tokenizers have
+around 100k tokens, which is why production engines precompute token masks
+per automaton state ahead of time.
+
 ## What the tests check
 
 - Every prefix of a valid document is viable, and invalid documents (wrong
@@ -186,6 +210,9 @@ model's habits is a cheap way to reduce distortion.
 - The automaton agrees with the reference parser everywhere, decodes the
   same text from the same seed, and its cached masks equal uncached ones.
 - Constrained LM samples always validate; unconstrained ones mostly don't.
+- BPE round-trips and compresses, token masks equal stepping each
+  character, boundary-crossing tokens are allowed exactly where they fit, and
+  token-level samples always validate.
 - The distortion measurement enumerates finite languages correctly, refuses
   infinite ones, and its exact masked probabilities match sampling
   frequencies.
@@ -201,6 +228,7 @@ src/schemadec/
   grammar.py   JSON-schema prefix matcher, viability and next-character masks
   automaton.py the schema compiled to an incremental character automaton, mask cache
   distortion.py exact masked vs conditional distributions on finite schemas
+  tokens.py    BPE vocabulary, token n-gram, token masks and token-level sampling
   validate.py  independent validator for parsed values
   lm.py        character n-gram LM over printable ASCII
   decode.py    unconstrained and constrained sampling, mask statistics

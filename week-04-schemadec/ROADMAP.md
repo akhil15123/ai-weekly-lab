@@ -5,7 +5,7 @@
 - [x] Random-walk property test against an independent validator
 - [x] Incremental parsing: keep parser state between steps instead of re-parsing the whole prefix per candidate
 - [x] Precompile the grammar to a character automaton (DFA where possible) and cache masks per state
-- [ ] Token-level masks for a BPE vocabulary (multi-character tokens that cross grammar boundaries)
+- [x] Token-level masks for a BPE vocabulary (multi-character tokens that cross grammar boundaries)
 - [ ] `anyOf` / `oneOf`, `additionalProperties: false` with any key order, and string `pattern`
 - [x] String escapes (`\"`, `\n`, `\uXXXX`), counted as one character each
 - [x] Whitespace-tolerant mode (spaces and newlines between tokens)
@@ -14,3 +14,4 @@
 - [ ] Plug into a Hugging Face model through a logits processor
 - [x] Reduce the distortion: importance resampling of masked samples by P_LM / P_mask
 - [ ] Lookahead masking: prune characters whose best valid continuation the LM finds very unlikely
+- [ ] Precompute token masks for every reachable automaton state (vocabulary trie to share prefix work)
