@@ -1,0 +1,45 @@
+"""Character-level vs token-level constrained decoding.
+
+Run: python examples/tokens.py
+"""
+
+import json
+import time
+
+import numpy as np
+
+from schemadec import Automaton, CharNGram, DecodeStats, constrained_sample, is_valid
+from schemadec.data import PRODUCT_SCHEMA, corpus
+from schemadec.tokens import TokenMasker, TokenNGram, constrained_sample_tokens, train_bpe
+
+N = 200
+
+
+def main():
+    docs = corpus()
+    print(f"{'vocabulary':<22} {'valid':>8} {'steps/doc':>10} {'ms/doc':>8} {'mask cache hits':>16}")
+
+    lm = CharNGram(docs, n=6)
+    a = Automaton(PRODUCT_SCHEMA)
+    st = DecodeStats()
+    t0 = time.perf_counter()
+    out = [constrained_sample(lm, a, np.random.default_rng(i), stats=st) for i in range(N)]
+    ms = 1000 * (time.perf_counter() - t0) / N
+    valid = sum(is_valid(PRODUCT_SCHEMA, json.loads(t)) for t in out)
+    print(f"{'characters (96)':<22} {valid:>4}/{N} {st.steps / N:>10.1f} {ms:>8.2f} {a.hit_rate:>16.0%}")
+
+    for merges in (100, 300):
+        bpe = train_bpe(docs[:500], merges)
+        tlm = TokenNGram(bpe, docs, n=4)
+        masker = TokenMasker(Automaton(PRODUCT_SCHEMA), bpe)
+        t0 = time.perf_counter()
+        res = [constrained_sample_tokens(tlm, masker, np.random.default_rng(i)) for i in range(N)]
+        ms = 1000 * (time.perf_counter() - t0) / N
+        valid = sum(is_valid(PRODUCT_SCHEMA, json.loads(t)) for t, _ in res)
+        steps = np.mean([n + 1 for _, n in res])  # + the end-of-document step
+        hit = masker.hits / (masker.hits + masker.misses)
+        print(f"{f'BPE tokens ({len(bpe)})':<22} {valid:>4}/{N} {steps:>10.1f} {ms:>8.2f} {hit:>16.0%}")
+
+
+if __name__ == "__main__":
+    main()
