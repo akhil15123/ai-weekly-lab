@@ -25,7 +25,7 @@ exhaustively.
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                 # 110 tests
+pytest -q                 # 127 tests
 python examples/demo.py   # same LM with and without the mask
 python examples/distortion.py  # how far masking moves the model, exactly
 python examples/tokens.py      # character vs BPE-token decoding
@@ -69,8 +69,11 @@ arrays (`items`, `minItems`, `maxItems`), strings (`minLength`, `maxLength`,
 and the JSON escapes `\" \\ \/ \b \f \n \r \t \uXXXX`, each counting as one character
 towards the length limits; lone surrogates are refused),
 integers (`minimum`, `maximum`, which prune digit prefixes: after `12` with a
-maximum of 120 only `0` may follow), numbers, booleans, null, `enum` and
-`const`. By default output is compact JSON. With `whitespace=n` (on both
+maximum of 120 only `0` may follow), numbers, booleans, null, `enum`,
+`const` and `anyOf`. With `anyOf`, a tool-call style union works: each
+branch is an object with a `const` tool name and its own arguments, and once
+the tool name is written only that tool's arguments remain possible. By default
+output is compact JSON. With `whitespace=n` (on both
 `Grammar` and `Automaton`), up to n spaces or tabs may sit between any two
 tokens, as in `{"a": 1, "b": [ null ]}`.
 
@@ -199,6 +202,8 @@ per automaton state ahead of time.
   key order, bad enum, missing required field, out-of-range number, too many
   items, whitespace) are rejected.
 - Integer bounds prune prefixes correctly, including negatives.
+- `anyOf` unions: every branch is reachable, branches never mix (a `search`
+  call can't take `add`'s arguments), and both engines agree.
 - Whitespace mode accepts spaces and tabs only between tokens and up to the
   limit, both engines agree on it, and compact mode still rejects spaces.
 - String escapes: valid ones decode with `json.loads`, invalid ones (`\x`,

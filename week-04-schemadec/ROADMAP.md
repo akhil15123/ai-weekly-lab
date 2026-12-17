@@ -6,7 +6,8 @@
 - [x] Incremental parsing: keep parser state between steps instead of re-parsing the whole prefix per candidate
 - [x] Precompile the grammar to a character automaton (DFA where possible) and cache masks per state
 - [x] Token-level masks for a BPE vocabulary (multi-character tokens that cross grammar boundaries)
-- [ ] `anyOf` / `oneOf`, `additionalProperties: false` with any key order, and string `pattern`
+- [x] `anyOf` unions (e.g. tool calls with per-tool arguments)
+- [ ] `oneOf`, `additionalProperties: false` with any key order, and string `pattern`
 - [x] String escapes (`\"`, `\n`, `\uXXXX`), counted as one character each
 - [x] Whitespace-tolerant mode (spaces and newlines between tokens)
 - [x] Measure how much the mask distorts the LM's distribution (KL vs rejection sampling over full documents)
