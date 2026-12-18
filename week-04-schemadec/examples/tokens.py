@@ -40,6 +40,19 @@ def main():
         hit = masker.hits / (masker.hits + masker.misses)
         print(f"{f'BPE tokens ({len(bpe)})':<22} {valid:>4}/{N} {steps:>10.1f} {ms:>8.2f} {hit:>16.0%}")
 
+    print("\ncost of one token mask on a cache miss (automaton steps), 30 documents, no cache:")
+    print(f"{'vocabulary':<12} {'per token':>10} {'trie':>6} {'saving':>7}")
+    for merges in (100, 300, 1000):
+        bpe = train_bpe(docs[:500], merges)
+        tlm = TokenNGram(bpe, docs, n=4)
+        steps = {}
+        for trie in (False, True):
+            masker = TokenMasker(Automaton(PRODUCT_SCHEMA), bpe, cache_size=0, use_trie=trie)
+            for i in range(30):
+                constrained_sample_tokens(tlm, masker, np.random.default_rng(i))
+            steps[trie] = masker.steps / masker.misses
+        print(f"{len(bpe):<12} {steps[False]:>10.0f} {steps[True]:>6.0f} {steps[False] / steps[True]:>6.1f}x")
+
 
 if __name__ == "__main__":
     main()
