@@ -15,4 +15,5 @@
 - [ ] Plug into a Hugging Face model through a logits processor
 - [x] Reduce the distortion: importance resampling of masked samples by P_LM / P_mask
 - [ ] Lookahead masking: prune characters whose best valid continuation the LM finds very unlikely
-- [ ] Precompute token masks for every reachable automaton state (vocabulary trie to share prefix work)
+- [x] Vocabulary trie so token masks share prefix work
+- [ ] Precompute token masks for every reachable automaton state ahead of decoding

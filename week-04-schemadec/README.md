@@ -25,7 +25,7 @@ exhaustively.
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                 # 127 tests
+pytest -q                 # 129 tests
 python examples/demo.py   # same LM with and without the mask
 python examples/distortion.py  # how far masking moves the model, exactly
 python examples/tokens.py      # character vs BPE-token decoding
@@ -186,15 +186,25 @@ documents each):
 
 | vocabulary | valid | decode steps per document | ms per document | mask cache hits |
 |--|--:|--:|--:|--:|
-| characters (96) | 200/200 | 89.7 | 3.12 | 98% |
-| BPE, 196 tokens | 200/200 | 31.9 | 1.15 | 95% |
-| BPE, 396 tokens | 200/200 | 19.2 | 1.60 | 91% |
+| characters (96) | 200/200 | 89.7 | 2.21 | 98% |
+| BPE, 196 tokens | 200/200 | 31.9 | 0.89 | 95% |
+| BPE, 396 tokens | 200/200 | 19.2 | 1.17 | 91% |
 
 Tokens cut the number of model steps by 3 to 5x. A bigger vocabulary costs
-more per mask, since every token is walked through the automaton on a cache
-miss, so the cache matters more as vocabularies grow. Real tokenizers have
-around 100k tokens, which is why production engines precompute token masks
-per automaton state ahead of time.
+more per mask on a cache miss, so `TokenMasker` stores the vocabulary as a
+character trie and walks it depth-first: tokens that share a prefix share
+the automaton steps, and a whole subtree is dropped as soon as its prefix
+dies (after `{"name":"lamp`, nothing starting with `}` survives).
+
+| vocabulary | steps per mask, token by token | with the trie | saving |
+|--|--:|--:|--:|
+| 196 | 285 | 136 | 2.1x |
+| 396 | 600 | 174 | 3.5x |
+| 1,096 | 2,152 | 462 | 4.7x |
+
+The saving grows with the vocabulary, since bigger vocabularies share more
+prefixes. Real tokenizers have around 100k tokens, which is why production
+engines also precompute masks per automaton state ahead of time.
 
 ## What the tests check
 
@@ -217,7 +227,8 @@ per automaton state ahead of time.
 - Constrained LM samples always validate; unconstrained ones mostly don't.
 - BPE round-trips and compresses, token masks equal stepping each
   character, boundary-crossing tokens are allowed exactly where they fit, and
-  token-level samples always validate.
+  token-level samples always validate. Trie masks equal token-by-token masks
+  at less than half the automaton steps.
 - The distortion measurement enumerates finite languages correctly, refuses
   infinite ones, and its exact masked probabilities match sampling
   frequencies.
