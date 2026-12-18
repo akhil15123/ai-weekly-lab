@@ -70,3 +70,33 @@ def test_end_token_only_when_complete(setup):
     masker = TokenMasker(a, bpe)
     assert not masker.mask(a.run("tru"))[bpe.eos]
     assert masker.mask(a.run("true"))[bpe.eos]
+
+
+def test_trie_masks_equal_per_token_masks_with_fewer_steps(setup):
+    docs, bpe, lm = setup
+    fast = TokenMasker(Automaton(PRODUCT_SCHEMA), bpe, cache_size=0)
+    slow = TokenMasker(Automaton(PRODUCT_SCHEMA), bpe, cache_size=0, use_trie=False)
+    a = fast.automaton
+    for doc in docs[:15]:
+        if not a.status(doc)[1]:
+            continue
+        for i in range(0, len(doc) + 1, 3):
+            states = a.run(doc[:i])
+            assert (fast.mask(states) == slow.mask(states)).all(), doc[:i]
+    assert fast.steps < slow.steps / 2
+
+
+def test_trie_holds_every_token_once(setup):
+    from schemadec.tokens import Trie
+
+    _, bpe, _ = setup
+    trie = Trie(bpe.tokens, skip={bpe.eos})
+    found = []
+
+    def walk(node):
+        found.extend(node.ids)
+        for child in node.children.values():
+            walk(child)
+
+    walk(trie)
+    assert sorted(found) == [i for i in range(len(bpe)) if i != bpe.eos]
