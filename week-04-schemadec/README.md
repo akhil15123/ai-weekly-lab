@@ -25,7 +25,7 @@ exhaustively.
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                 # 129 tests
+pytest -q                 # 133 tests (4 need the hf extra)
 python examples/demo.py   # same LM with and without the mask
 python examples/distortion.py  # how far masking moves the model, exactly
 python examples/tokens.py      # character vs BPE-token decoding
@@ -206,6 +206,29 @@ The saving grows with the vocabulary, since bigger vocabularies share more
 prefixes. Real tokenizers have around 100k tokens, which is why production
 engines also precompute masks per automaton state ahead of time.
 
+## Real models (Hugging Face)
+
+`schemadec.hf.SchemaLogitsProcessor` plugs the token masker into
+`model.generate`. It decodes each vocabulary id once to build the token
+strings, keeps the automaton state per batch row and advances it by the new
+token on every step, and sets disallowed logits (and any padded vocabulary
+rows) to `-inf`.
+
+```bash
+pip install -e ".[hf]"
+python examples/hf_generate.py          # offline: tiny random GPT-2
+python examples/hf_generate.py gpt2     # any causal LM from the Hub
+```
+
+```python
+proc = SchemaLogitsProcessor(Automaton(schema), vocab_from_tokenizer(tok), prompt_length=ids.shape[1])
+model.generate(ids, logits_processor=LogitsProcessorList([proc]), eos_token_id=tok.eos_token_id)
+```
+
+With an untrained GPT-2 the offline example gives 0/20 valid documents
+unconstrained and 20/20 constrained: validity comes from the mask, not the
+model.
+
 ## What the tests check
 
 - Every prefix of a valid document is viable, and invalid documents (wrong
@@ -234,6 +257,9 @@ engines also precompute masks per automaton state ahead of time.
   frequencies.
 - Importance weights equal log P_LM - log P_mask exactly, resampled documents
   are valid, and more draws move the output closer to the conditional.
+- The Hugging Face processor follows generated tokens, tracks batch rows
+  separately, masks padded vocabulary rows, and `model.generate` with a
+  random GPT-2 always returns valid documents.
 - The mask wins even against a model that always wants to write something
   else; end-of-document only appears when the document is complete.
 
@@ -245,9 +271,10 @@ src/schemadec/
   automaton.py the schema compiled to an incremental character automaton, mask cache
   distortion.py exact masked vs conditional distributions on finite schemas
   tokens.py    BPE vocabulary, token n-gram, token masks and token-level sampling
+  hf.py        logits processor for Hugging Face generate
   validate.py  independent validator for parsed values
   lm.py        character n-gram LM over printable ASCII
   decode.py    unconstrained and constrained sampling, mask statistics
   data.py      synthetic, deliberately sloppy product listings + their schema
-examples/demo.py
+examples/demo.py, distortion.py, tokens.py, hf_generate.py
 ```

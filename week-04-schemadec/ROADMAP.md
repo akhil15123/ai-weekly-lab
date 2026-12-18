@@ -12,7 +12,7 @@
 - [x] Whitespace-tolerant mode (spaces and newlines between tokens)
 - [x] Measure how much the mask distorts the LM's distribution (KL vs rejection sampling over full documents)
 - [ ] Number bounds and `multipleOf` for floats
-- [ ] Plug into a Hugging Face model through a logits processor
+- [x] Plug into a Hugging Face model through a logits processor
 - [x] Reduce the distortion: importance resampling of masked samples by P_LM / P_mask
 - [ ] Lookahead masking: prune characters whose best valid continuation the LM finds very unlikely
 - [x] Vocabulary trie so token masks share prefix work
