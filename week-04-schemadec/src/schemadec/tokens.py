@@ -90,21 +90,53 @@ class TokenNGram(NGram):
         super().__init__(seqs, len(bpe), n, k)
 
 
-class TokenMasker:
-    """Which tokens may come next, for an automaton state set (LRU-cached)."""
+class Trie:
+    """Token strings as a character trie, so tokens sharing a prefix share automaton steps."""
 
-    def __init__(self, automaton: Automaton, bpe: BPE, cache_size: int = 4096):
+    def __init__(self, tokens: Sequence[str], skip: set[int] = frozenset()):
+        self.children: dict[str, Trie] = {}
+        self.ids: list[int] = []
+        for i, tok in enumerate(tokens):
+            if i in skip or not tok:
+                continue
+            node = self
+            for c in tok:
+                node = node.children.setdefault(c, Trie(()))
+            node.ids.append(i)
+
+
+class TokenMasker:
+    """Which tokens may come next, for an automaton state set (LRU-cached).
+
+    With ``use_trie`` (the default) a cache miss walks the vocabulary trie
+    depth-first and abandons a whole subtree as soon as its prefix dies, so
+    the work is one automaton step per live trie node rather than one per
+    character of every token. ``steps`` counts automaton steps taken.
+    """
+
+    def __init__(self, automaton: Automaton, bpe: BPE, cache_size: int = 4096, use_trie: bool = True):
         self.automaton, self.bpe = automaton, bpe
         self.cache_size = cache_size
         self._cache: OrderedDict = OrderedDict()
         self.hits = self.misses = 0
+        self.steps = 0
+        self.trie = Trie(bpe.tokens, skip={bpe.eos}) if use_trie else None
 
     def advance(self, states: frozenset, token: str) -> frozenset:
         for c in token:
             states = self.automaton.step(states, c)
+            self.steps += 1
             if not states:
                 break
         return states
+
+    def _walk(self, node: Trie, states: frozenset, m: np.ndarray) -> None:
+        for c, child in node.children.items():
+            nxt = self.automaton.step(states, c)
+            self.steps += 1
+            if nxt:
+                m[child.ids] = True
+                self._walk(child, nxt, m)
 
     def mask(self, states: frozenset) -> np.ndarray:
         if states in self._cache:
@@ -113,11 +145,13 @@ class TokenMasker:
             return self._cache[states]
         self.misses += 1
         m = np.zeros(len(self.bpe), dtype=bool)
-        for i, tok in enumerate(self.bpe.tokens):
-            if i == self.bpe.eos:
-                m[i] = self.automaton.complete(states)
-            elif self.advance(states, tok):
-                m[i] = True
+        if self.trie is not None:
+            self._walk(self.trie, states, m)
+        else:
+            for i, tok in enumerate(self.bpe.tokens):
+                if i != self.bpe.eos and self.advance(states, tok):
+                    m[i] = True
+        m[self.bpe.eos] = self.automaton.complete(states)
         if self.cache_size:
             self._cache[states] = m
             if len(self._cache) > self.cache_size:
