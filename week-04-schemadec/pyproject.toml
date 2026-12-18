@@ -13,6 +13,7 @@ dependencies = ["numpy>=1.24"]
 
 [project.optional-dependencies]
 dev = ["pytest>=7"]
+hf = ["torch>=2.1", "transformers>=4.40"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
