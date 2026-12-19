@@ -156,21 +156,28 @@ class Num(Node):
     def enter(self):
         return [(self, "start")]
 
-    def step(self, p, c):
+    @staticmethod
+    def syntax(p, c):
+        """Next syntactic payload and whether the number may end there, or (None, False)."""
         if p == "start" and c == "-":
-            return [(self, "sign")]
+            return "sign", False
         if p in ("start", "sign") and c in DIGITS:
-            state = (self, "zero") if c == "0" else (self, ("int", 1))
-            return [state] + self.nxt.enter()
+            return ("zero" if c == "0" else ("int", 1)), True
         if (p == "zero" or (isinstance(p, tuple) and p[0] == "int")) and c == ".":
-            return [(self, "dot")]
+            return "dot", False
         if isinstance(p, tuple) and p[0] == "int" and c in DIGITS and p[1] < MAX_INT_DIGITS:
-            return [(self, ("int", p[1] + 1))] + self.nxt.enter()
+            return ("int", p[1] + 1), True
         if p == "dot" and c in DIGITS:
-            return [(self, ("frac", 1))] + self.nxt.enter()
+            return ("frac", 1), True
         if isinstance(p, tuple) and p[0] == "frac" and c in DIGITS and p[1] < MAX_FRACTION_DIGITS:
-            return [(self, ("frac", p[1] + 1))] + self.nxt.enter()
-        return []
+            return ("frac", p[1] + 1), True
+        return None, False
+
+    def step(self, p, c):
+        q, can_end = self.syntax(p, c)
+        if q is None:
+            return []
+        return [(self, q)] + (self.nxt.enter() if can_end else [])
 
 
 class Gap(Node):
