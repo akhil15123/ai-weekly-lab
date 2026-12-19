@@ -138,12 +138,7 @@ class TokenMasker:
                 m[child.ids] = True
                 self._walk(child, nxt, m)
 
-    def mask(self, states: frozenset) -> np.ndarray:
-        if states in self._cache:
-            self.hits += 1
-            self._cache.move_to_end(states)
-            return self._cache[states]
-        self.misses += 1
+    def _compute(self, states: frozenset) -> np.ndarray:
         m = np.zeros(len(self.bpe), dtype=bool)
         if self.trie is not None:
             self._walk(self.trie, states, m)
@@ -152,6 +147,15 @@ class TokenMasker:
                 if i != self.bpe.eos and self.advance(states, tok):
                     m[i] = True
         m[self.bpe.eos] = self.automaton.complete(states)
+        return m
+
+    def mask(self, states: frozenset) -> np.ndarray:
+        if states in self._cache:
+            self.hits += 1
+            self._cache.move_to_end(states)
+            return self._cache[states]
+        self.misses += 1
+        m = self._compute(states)
         if self.cache_size:
             self._cache[states] = m
             if len(self._cache) > self.cache_size:
