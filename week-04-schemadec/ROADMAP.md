@@ -16,4 +16,4 @@
 - [x] Reduce the distortion: importance resampling of masked samples by P_LM / P_mask
 - [ ] Lookahead masking: prune characters whose best valid continuation the LM finds very unlikely
 - [x] Vocabulary trie so token masks share prefix work
-- [ ] Precompute token masks for every reachable automaton state ahead of decoding
+- [x] Precompute token masks for every reachable automaton state ahead of decoding

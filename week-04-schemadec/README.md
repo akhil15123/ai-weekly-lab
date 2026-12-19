@@ -25,7 +25,7 @@ exhaustively.
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                 # 133 tests (4 need the hf extra)
+pytest -q                 # 139 tests (4 need the hf extra)
 python examples/demo.py   # same LM with and without the mask
 python examples/distortion.py  # how far masking moves the model, exactly
 python examples/tokens.py      # character vs BPE-token decoding
@@ -206,6 +206,31 @@ The saving grows with the vocabulary, since bigger vocabularies share more
 prefixes. Real tokenizers have around 100k tokens, which is why production
 engines also precompute masks per automaton state ahead of time.
 
+### Precomputing every state
+
+Real tokenizers have around 100k tokens, so production engines build masks
+ahead of time. `TokenMasker.precompute()` walks every automaton state set
+reachable from the start by an allowed token, breadth first, and stores its
+mask and its token transitions in a table that is never evicted. After that,
+decoding takes no automaton steps at all: one dictionary lookup per token.
+
+A first try found more than 100,000 reachable states for the product schema.
+The cause was the `\uXXXX` escape: the automaton remembered every hex digit
+read so far, though only how many digits and whether the first was `d`
+(the surrogate check) affect what comes next. Collapsing those
+(`canonical_escape`) brings the product schema down to 925 states, whatever
+the vocabulary size:
+
+| vocabulary | states | build (s) | lazy ms/doc | precomputed ms/doc |
+|--:|--:|--:|--:|--:|
+| 196 | 925 | 0.12 | 0.69 | 0.39 |
+| 396 | 925 | 0.23 | 0.70 | 0.29 |
+| 1,096 | 925 | 0.90 | 1.13 | 0.30 |
+
+`precompute(max_states=...)` raises rather than running away on a schema
+whose state space is too large to build up front; the lazy LRU cache still
+works there.
+
 ## Real models (Hugging Face)
 
 `schemadec.hf.SchemaLogitsProcessor` plugs the token masker into
@@ -252,6 +277,9 @@ model.
   character, boundary-crossing tokens are allowed exactly where they fit, and
   token-level samples always validate. Trie masks equal token-by-token masks
   at less than half the automaton steps.
+- Precomputed masks and transitions equal fresh ones, the table is closed
+  under every allowed token, decoding from it takes zero automaton steps,
+  and canonical escape states have exactly the same future as the raw ones.
 - The distortion measurement enumerates finite languages correctly, refuses
   infinite ones, and its exact masked probabilities match sampling
   frequencies.
