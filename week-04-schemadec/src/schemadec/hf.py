@@ -65,7 +65,7 @@ class SchemaLogitsProcessor:
             seen, states = 0, self.automaton.start()
         for t in generated[seen:]:
             if t != self.vocab.eos:
-                states = self.masker.advance(states, self.vocab.tokens[t])
+                states = self.masker.advance_id(states, t)
         self._rows[row] = (len(generated), states)
         return states
 

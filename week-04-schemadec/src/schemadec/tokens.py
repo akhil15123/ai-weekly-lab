@@ -10,7 +10,7 @@ set, as for characters.
 
 from __future__ import annotations
 
-from collections import Counter, OrderedDict
+from collections import Counter, OrderedDict, deque
 from typing import Sequence
 
 import numpy as np
@@ -121,6 +121,51 @@ class TokenMasker:
         self.hits = self.misses = 0
         self.steps = 0
         self.trie = Trie(bpe.tokens, skip={bpe.eos}) if use_trie else None
+        self._table: dict[frozenset, np.ndarray] = {}
+        self._next: dict[frozenset, dict[int, frozenset]] = {}
+
+    def precompute(self, max_states: int = 100_000) -> int:
+        """Build masks and token transitions for every reachable state set.
+
+        Breadth-first from the start state, following every allowed token.
+        The result is a table that ``mask`` and ``advance_id`` read before
+        doing any automaton work, and that is never evicted, so decoding
+        afterwards costs a dictionary lookup per token. Returns the number of
+        state sets; raises if there are more than ``max_states`` (a schema
+        with unbounded strings or numbers still has finitely many, but a
+        large vocabulary over a big schema can be costly).
+        """
+        start = self.automaton.start()
+        seen = {start}
+        queue = deque([start])
+        while queue:
+            states = queue.popleft()
+            m = self._table.get(states)
+            if m is None:
+                m = self._table[states] = self._compute(states)
+            row = {}
+            for t in np.flatnonzero(m).tolist():
+                if t == self.bpe.eos:
+                    continue
+                nxt = row[t] = self.advance(states, self.bpe.tokens[t])
+                if nxt not in seen:
+                    if len(seen) >= max_states:
+                        raise RuntimeError(f"more than {max_states} reachable state sets")
+                    seen.add(nxt)
+                    queue.append(nxt)
+            self._next[states] = row
+        return len(seen)
+
+    @property
+    def precomputed(self) -> int:
+        return len(self._next)
+
+    def advance_id(self, states: frozenset, token_id: int) -> frozenset:
+        """``advance`` by token id, using the precomputed transition when there is one."""
+        row = self._next.get(states)
+        if row is not None and token_id in row:
+            return row[token_id]
+        return self.advance(states, self.bpe.tokens[token_id])
 
     def advance(self, states: frozenset, token: str) -> frozenset:
         for c in token:
@@ -150,6 +195,10 @@ class TokenMasker:
         return m
 
     def mask(self, states: frozenset) -> np.ndarray:
+        table = self._table.get(states)
+        if table is not None:
+            self.hits += 1
+            return table
         if states in self._cache:
             self.hits += 1
             self._cache.move_to_end(states)
@@ -180,5 +229,5 @@ def constrained_sample_tokens(lm: TokenNGram, masker: TokenMasker, rng: np.rando
         tok = bpe.tokens[t]
         text += tok
         ids.append(t)
-        states = masker.advance(states, tok)
+        states = masker.advance_id(states, t)
     raise RuntimeError(f"no complete document within {max_tokens} tokens")
