@@ -18,7 +18,7 @@ import json
 from collections import OrderedDict
 
 from .grammar import (ESCAPE_DONE, WS_CHARS, MAX_FRACTION_DIGITS, MAX_INT_DIGITS, STRING_CHARS, _overlaps, _reachable,
-                      escape_step)
+                      canonical_escape, escape_step)
 
 DIGITS = "0123456789"
 
@@ -97,7 +97,7 @@ class Str(Node):
                 return []
             if nxt is ESCAPE_DONE:
                 return [(self, (min(n + 1, self.cap), None))]
-            return [(self, (n, nxt))]
+            return [(self, (n, canonical_escape(nxt)))]
         if c == '"':
             return self.nxt.enter() if n >= self.lo else []
         if self.hi is not None and n >= self.hi:

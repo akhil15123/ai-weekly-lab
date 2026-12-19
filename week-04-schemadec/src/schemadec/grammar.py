@@ -53,6 +53,19 @@ def escape_step(pending: str, c: str):
     return ESCAPE_DONE if len(nxt) == 5 else nxt
 
 
+def canonical_escape(pending: str) -> str:
+    """The shortest-history form of a pending escape with the same future.
+
+    After "\\u" plus one hex digit, only the count of digits read so far
+    matters, except that a first digit of d/D restricts the second. Mapping
+    every other digit to "0" keeps ``escape_step`` answers identical while
+    letting the automaton share one state instead of thousands.
+    """
+    if len(pending) < 2:
+        return pending
+    return "u" + ("d" if pending[1] in "dD" else "0") + "0" * (len(pending) - 2)
+
+
 def dumps(value) -> str:
     return json.dumps(value, separators=(",", ":"))
 
