@@ -17,3 +17,6 @@
 - [ ] Lookahead masking: prune characters whose best valid continuation the LM finds very unlikely
 - [x] Vocabulary trie so token masks share prefix work
 - [x] Precompute token masks for every reachable automaton state ahead of decoding
+- [ ] Jump-forward decoding: when the mask allows exactly one continuation (keys, punctuation), emit it without calling the LM
+- [ ] `$ref` / `$defs`, including recursive schemas (trees, nested comments)
+- [ ] `prefixItems` (tuples) and `uniqueItems` for arrays
