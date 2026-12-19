@@ -25,7 +25,7 @@ exhaustively.
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                 # 139 tests (4 need the hf extra)
+pytest -q                 # 157 tests (4 need the hf extra)
 python examples/demo.py   # same LM with and without the mask
 python examples/distortion.py  # how far masking moves the model, exactly
 python examples/tokens.py      # character vs BPE-token decoding
@@ -69,13 +69,33 @@ arrays (`items`, `minItems`, `maxItems`), strings (`minLength`, `maxLength`,
 and the JSON escapes `\" \\ \/ \b \f \n \r \t \uXXXX`, each counting as one character
 towards the length limits; lone surrogates are refused),
 integers (`minimum`, `maximum`, which prune digit prefixes: after `12` with a
-maximum of 120 only `0` may follow), numbers, booleans, null, `enum`,
+maximum of 120 only `0` may follow), numbers (`minimum`, `maximum`,
+`exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`; see below), booleans, null, `enum`,
 `const` and `anyOf`. With `anyOf`, a tool-call style union works: each
 branch is an object with a `const` tool name and its own arguments, and once
 the tool name is written only that tool's arguments remain possible. By default
 output is compact JSON. With `whitespace=n` (on both
 `Grammar` and `Automaton`), up to n spaces or tabs may sit between any two
 tokens, as in `{"a": 1, "b": [ null ]}`.
+
+### Number constraints
+
+Numbers are checked with exact fractions, never floats, so `multipleOf: 0.1`
+accepts `0.3`. A number has at most 6 decimals, so it sits on a grid of step
+10^-6; a valid one also sits on the coarser grid
+`step = lcm(multipleOf, 10^-6)` (for `multipleOf: 0.25` that is 1/4, for
+`3e-7` it is 3e-6). Exclusive bounds turn into inclusive grid points.
+
+Every prefix can still reach a known set of values: after `-2.` it is
+[-2.999999, -2], after `12` (no dot yet) it is [12, 12.999999] or [120,
+129.999999] or any longer run of digits. The prefix is viable iff one of
+those intervals contains a grid point inside the bounds. So with
+`multipleOf: 0.25, minimum: 0, maximum: 10`, `2.2` stays open (2.25 is
+coming) while `2.3` is cut off, and `-0.0` is allowed because it equals 0.
+Unconstrained numbers keep the small automaton that only tracks syntax.
+
+`json.loads` turns long numbers into floats and can lose exactness on the way,
+so the tests parse with `parse_float=Decimal`, which the validator accepts.
 
 ## From parser to automaton
 
@@ -260,6 +280,10 @@ model.
   key order, bad enum, missing required field, out-of-range number, too many
   items, whitespace) are rejected.
 - Integer bounds prune prefixes correctly, including negatives.
+- Number bounds and `multipleOf`: the grid step and exclusive bounds are
+  exact, prefixes die as soon as no value fits, a number is complete exactly
+  when the validator accepts it, both engines agree on random digit strings,
+  and random walks always end on a valid number.
 - `anyOf` unions: every branch is reachable, branches never mix (a `search`
   call can't take `add`'s arguments), and both engines agree.
 - Whitespace mode accepts spaces and tabs only between tokens and up to the
