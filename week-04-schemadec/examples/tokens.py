@@ -53,6 +53,25 @@ def main():
             steps[trie] = masker.steps / masker.misses
         print(f"{len(bpe):<12} {steps[False]:>10.0f} {steps[True]:>6.0f} {steps[False] / steps[True]:>6.1f}x")
 
+    print(f"\nprecomputing every reachable state, then decoding {N} documents:")
+    print(f"{'vocabulary':<12} {'states':>7} {'build s':>8} {'lazy ms/doc':>12} {'table ms/doc':>13} {'steps after':>12}")
+    for merges in (100, 300, 1000):
+        bpe = train_bpe(docs[:500], merges)
+        tlm = TokenNGram(bpe, docs, n=4)
+        ms = {}
+        for pre in (False, True):
+            masker = TokenMasker(Automaton(PRODUCT_SCHEMA), bpe)
+            t0 = time.perf_counter()
+            states = masker.precompute() if pre else 0
+            build = time.perf_counter() - t0
+            before = masker.steps
+            t0 = time.perf_counter()
+            for i in range(N):
+                constrained_sample_tokens(tlm, masker, np.random.default_rng(i))
+            ms[pre] = 1000 * (time.perf_counter() - t0) / N
+        print(f"{len(bpe):<12} {states:>7} {build:>8.2f} {ms[False]:>12.2f} {ms[True]:>13.2f} "
+              f"{masker.steps - before:>12}")
+
 
 if __name__ == "__main__":
     main()
