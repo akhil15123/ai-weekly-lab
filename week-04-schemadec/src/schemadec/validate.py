@@ -6,6 +6,9 @@ produces must parse with ``json.loads`` and pass ``validate``.
 
 from __future__ import annotations
 
+from decimal import Decimal
+from fractions import Fraction
+
 
 def errors(schema: dict, value, path: str = "$") -> list[str]:
     if "anyOf" in schema:
@@ -57,8 +60,23 @@ def errors(schema: dict, value, path: str = "$") -> list[str]:
             out.append(f"{path}: above maximum")
         return out
     if t == "number":
-        ok = isinstance(value, (int, float)) and not isinstance(value, bool)
-        return [] if ok else [f"{path}: not a number"]
+        if not isinstance(value, (int, float, Decimal)) or isinstance(value, bool):
+            return [f"{path}: not a number"]
+        # str() of a float is the shortest decimal that round-trips. Parse with
+        # json.loads(..., parse_float=Decimal) to check long numbers exactly.
+        v = Fraction(str(value))
+        out = []
+        if schema.get("minimum") is not None and v < Fraction(str(schema["minimum"])):
+            out.append(f"{path}: below minimum")
+        if schema.get("exclusiveMinimum") is not None and v <= Fraction(str(schema["exclusiveMinimum"])):
+            out.append(f"{path}: not above exclusiveMinimum")
+        if schema.get("maximum") is not None and v > Fraction(str(schema["maximum"])):
+            out.append(f"{path}: above maximum")
+        if schema.get("exclusiveMaximum") is not None and v >= Fraction(str(schema["exclusiveMaximum"])):
+            out.append(f"{path}: not below exclusiveMaximum")
+        if schema.get("multipleOf") is not None and (v / Fraction(str(schema["multipleOf"]))).denominator != 1:
+            out.append(f"{path}: not a multiple of {schema['multipleOf']}")
+        return out
     if t == "boolean":
         return [] if isinstance(value, bool) else [f"{path}: not a boolean"]
     if t == "null":

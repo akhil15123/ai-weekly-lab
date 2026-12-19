@@ -13,7 +13,8 @@ could still continue.
 
 Supported schema subset: ``type`` object (``properties`` in declared order,
 ``required``), array (``items``, ``minItems``, ``maxItems``), string
-(``minLength``, ``maxLength``, standard escapes), integer (``minimum``, ``maximum``), number,
+(``minLength``, ``maxLength``, standard escapes), integer (``minimum``, ``maximum``), number
+(``minimum``, ``maximum``, ``exclusiveMinimum``, ``exclusiveMaximum``, ``multipleOf``),
 boolean, null, plus ``enum`` and ``const`` of any JSON values, and ``anyOf``. Output is
 compact JSON unless ``whitespace`` allows spaces or tabs between tokens.
 """
@@ -21,6 +22,8 @@ compact JSON unless ``whitespace`` allows spaces or tabs between tokens.
 from __future__ import annotations
 
 import json
+import math
+from fractions import Fraction
 from typing import Iterator
 
 END = -1  # sentinel: input ended while the value could still continue
@@ -120,7 +123,96 @@ def m_integer(schema: dict, s: str, i: int) -> Iterator[int]:
             yield END
 
 
+def _frac(x) -> Fraction:
+    return Fraction(str(x))  # str() keeps 0.1 as 1/10 rather than its binary approximation
+
+
+class NumberSpec:
+    """Bounds and ``multipleOf`` for a JSON number, checked with exact fractions.
+
+    A number written with at most ``MAX_FRACTION_DIGITS`` decimals lies on a
+    grid of step 10^-6. A valid value must also be a multiple of ``multipleOf``,
+    so it lies on the coarser grid ``step`` = lcm(multipleOf, 10^-6). Every
+    prefix of a number can still reach a set of values that is a union of
+    intervals on the fine grid (see ``reachable``); the prefix is viable iff
+    one of those intervals holds a multiple of ``step`` inside the bounds.
+    Exclusive bounds become inclusive ones on that grid.
+    """
+
+    def __init__(self, schema: dict):
+        fine = Fraction(1, 10**MAX_FRACTION_DIGITS)
+        m = schema.get("multipleOf")
+        self.multiple = _frac(m) if m is not None else None
+        if self.multiple is not None and self.multiple <= 0:
+            raise ValueError("multipleOf must be positive")
+        if self.multiple is None:
+            self.step = fine
+        else:
+            a, b = self.multiple, fine
+            self.step = Fraction(math.lcm(a.numerator, b.numerator), math.gcd(a.denominator, b.denominator))
+        self.lo = self.hi = None
+        for key, exclusive, lower in (("minimum", False, True), ("exclusiveMinimum", True, True),
+                                      ("maximum", False, False), ("exclusiveMaximum", True, False)):
+            if schema.get(key) is None:
+                continue
+            q = _frac(schema[key]) / self.step
+            if lower:
+                k = math.floor(q) + 1 if exclusive else math.ceil(q)
+                self.lo = k * self.step if self.lo is None else max(self.lo, k * self.step)
+            else:
+                k = math.ceil(q) - 1 if exclusive else math.floor(q)
+                self.hi = k * self.step if self.hi is None else min(self.hi, k * self.step)
+        self.active = self.multiple is not None or self.lo is not None or self.hi is not None
+
+    def ok(self, text: str) -> bool:
+        """Whether the complete number ``text`` satisfies the constraints."""
+        v = Fraction(text)
+        return ((self.lo is None or v >= self.lo) and (self.hi is None or v <= self.hi)
+                and (self.multiple is None or (v / self.multiple).denominator == 1))
+
+    @staticmethod
+    def reachable(text: str) -> list[tuple[Fraction, Fraction]]:
+        """Intervals of values that numbers starting with ``text`` can take."""
+        neg = text.startswith("-")
+        body = text[1:] if neg else text
+        ints, dot, frac = body.partition(".")
+        fine = Fraction(1, 10**MAX_FRACTION_DIGITS)
+        if not ints:
+            out = [(Fraction(0), Fraction(10**MAX_INT_DIGITS) - fine)]
+        elif dot:
+            x = Fraction(ints + "." + (frac or "0"))
+            width = Fraction(1, 10 ** len(frac)) - fine if len(frac) < MAX_FRACTION_DIGITS else 0
+            out = [(x, x + width)]
+        elif ints == "0":
+            out = [(Fraction(0), 1 - fine)]
+        else:
+            d = int(ints)
+            out = [(Fraction(d * 10**k), Fraction((d + 1) * 10**k) - fine)
+                   for k in range(MAX_INT_DIGITS - len(ints) + 1)]
+        return [(-b, -a) for a, b in out] if neg else out
+
+    def viable(self, text: str) -> bool:
+        for a, b in self.reachable(text):
+            a = a if self.lo is None else max(a, self.lo)
+            b = b if self.hi is None else min(b, self.hi)
+            if a <= b and math.ceil(a / self.step) * self.step <= b:
+                return True
+        return False
+
+
 def m_number(schema: dict, s: str, i: int) -> Iterator[int]:
+    spec = NumberSpec(schema)
+    for j in _m_number_syntax(s, i):
+        if not spec.active:
+            yield j
+        elif j == END:
+            if spec.viable(s[i:]):
+                yield END
+        elif spec.ok(s[i:j]):
+            yield j
+
+
+def _m_number_syntax(s: str, i: int) -> Iterator[int]:
     j = i
     if j < len(s) and s[j] == "-":
         j += 1

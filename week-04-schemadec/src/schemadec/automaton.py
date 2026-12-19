@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 from collections import OrderedDict
 
-from .grammar import (ESCAPE_DONE, WS_CHARS, MAX_FRACTION_DIGITS, MAX_INT_DIGITS, STRING_CHARS, _overlaps, _reachable,
+from .grammar import (ESCAPE_DONE, NumberSpec, WS_CHARS, MAX_FRACTION_DIGITS, MAX_INT_DIGITS, STRING_CHARS, _overlaps, _reachable,
                       canonical_escape, escape_step)
 
 DIGITS = "0123456789"
@@ -180,6 +180,27 @@ class Num(Node):
         return [(self, q)] + (self.nxt.enter() if can_end else [])
 
 
+class BoundedNum(Num):
+    """A number with bounds or ``multipleOf``. payload: (syntax payload, text so far)."""
+
+    def __init__(self, spec: NumberSpec, nxt: Node):
+        super().__init__(nxt)
+        self.spec = spec
+
+    def enter(self):
+        return [(self, ("start", ""))]
+
+    def step(self, p, c):
+        q, can_end = self.syntax(p[0], c)
+        text = p[1] + c
+        if q is None or not self.spec.viable(text):
+            return []
+        out = [(self, (q, text))]
+        if can_end and self.spec.ok(text):
+            out += self.nxt.enter()
+        return out
+
+
 class Gap(Node):
     """Up to ``cap`` spaces or tabs, then ``nxt``. payload: whitespace characters read so far."""
 
@@ -208,7 +229,8 @@ def compile_schema(schema: dict, nxt: Node, ws: int = 0) -> Node:
     if t == "integer":
         return Int(schema.get("minimum"), schema.get("maximum"), nxt)
     if t == "number":
-        return Num(nxt)
+        spec = NumberSpec(schema)
+        return BoundedNum(spec, nxt) if spec.active else Num(nxt)
     if t == "boolean":
         return Alt([Lit("true", nxt), Lit("false", nxt)])
     if t == "null":
