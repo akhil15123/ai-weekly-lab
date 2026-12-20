@@ -25,7 +25,7 @@ exhaustively.
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                 # 157 tests (4 need the hf extra)
+pytest -q                 # 164 tests (4 need the hf extra)
 python examples/demo.py   # same LM with and without the mask
 python examples/distortion.py  # how far masking moves the model, exactly
 python examples/tokens.py      # character vs BPE-token decoding
@@ -178,6 +178,26 @@ product schemas, and about 5,000 for stock. Live runs of
 `importance_resample` give the same curve (0.81, 0.64, 0.23 at k = 1, 4, 16
 on the 480-document schema).
 
+### Jump-forward: don't ask the model what it can't change
+
+About two thirds of the characters in a product listing are dictated by the
+schema: every key, its quotes and colon, the opening quote of a string.
+`Automaton.forced(states, alphabet)` returns that run (it stops where the
+document could end or there is a real choice), and
+`constrained_sample(..., jump_forward=True)` appends it without calling the
+LM. The output distribution is unchanged, since those characters had
+probability 1 under the mask anyway; the tests check both greedy equality
+and sampling frequencies against the exact masked probabilities.
+
+| schema mode | LM calls/doc | with jump-forward | ms/doc |
+|--|--:|--:|--:|
+| compact | 89.7 | 27.7 (69% fewer) | 2.23 → 1.54 |
+| whitespace=1 | 94.8 | 43.9 (54% fewer) | 3.32 → 2.07 |
+
+With a real model the saving is bigger, since a forward pass costs far more
+than an n-gram lookup. The importance weight then skips the forced steps, so
+`importance_resample` keeps jump-forward off.
+
 ## Letting the model keep its style
 
 A third of the training records are written with `", "` and `": "`. In
@@ -280,6 +300,10 @@ model.
   key order, bad enum, missing required field, out-of-range number, too many
   items, whitespace) are rejected.
 - Integer bounds prune prefixes correctly, including negatives.
+- Jump-forward: forced runs equal stepping one allowed character at a time
+  and stop where the document could end, greedy output is identical with
+  half the LM calls or fewer, and sample frequencies still match the exact
+  masked probabilities.
 - Number bounds and `multipleOf`: the grid step and exclusive bounds are
   exact, prefixes die as soon as no value fits, a number is complete exactly
   when the validator accepts it, both engines agree on random digit strings,
