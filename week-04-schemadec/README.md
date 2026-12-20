@@ -25,7 +25,7 @@ exhaustively.
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                 # 164 tests (4 need the hf extra)
+pytest -q                 # 174 tests (4 need the hf extra)
 python examples/demo.py   # same LM with and without the mask
 python examples/distortion.py  # how far masking moves the model, exactly
 python examples/tokens.py      # character vs BPE-token decoding
@@ -65,7 +65,9 @@ text ran out while the value could still continue. From that:
 - The end-of-document token is allowed only when `text` is complete.
 
 Supported schema subset: objects (properties in declared order, `required`),
-arrays (`items`, `minItems`, `maxItems`), strings (`minLength`, `maxLength`,
+arrays (`items`, `minItems`, `maxItems`, and `prefixItems` for tuples such
+as `["add", 2, 3]`; past the prefix, `items` applies, and `items: false`
+or leaving it out ends the array), strings (`minLength`, `maxLength`,
 and the JSON escapes `\" \\ \/ \b \f \n \r \t \uXXXX`, each counting as one character
 towards the length limits; lone surrogates are refused),
 integers (`minimum`, `maximum`, which prune digit prefixes: after `12` with a
@@ -300,6 +302,9 @@ model.
   key order, bad enum, missing required field, out-of-range number, too many
   items, whitespace) are rejected.
 - Integer bounds prune prefixes correctly, including negatives.
+- Tuple arrays: each position uses its own schema, nothing past the prefix
+  unless `items` allows it, the enumerated language is exactly the cross
+  product, and both engines agree with and without whitespace.
 - Jump-forward: forced runs equal stepping one allowed character at a time
   and stop where the document could end, greedy output is identical with
   half the LM calls or fewer, and sample frequencies still match the exact

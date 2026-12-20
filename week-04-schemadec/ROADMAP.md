@@ -19,4 +19,5 @@
 - [x] Precompute token masks for every reachable automaton state ahead of decoding
 - [x] Jump-forward decoding: when the mask allows exactly one continuation (keys, punctuation), emit it without calling the LM
 - [ ] `$ref` / `$defs`, including recursive schemas (trees, nested comments)
-- [ ] `prefixItems` (tuples) and `uniqueItems` for arrays
+- [x] `prefixItems` (tuples) for arrays
+- [ ] `uniqueItems` for arrays (needs the items written so far in the state)

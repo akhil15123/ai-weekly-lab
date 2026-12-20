@@ -12,7 +12,7 @@ matching ``schema`` can end, plus ``END`` if the input ran out while the value
 could still continue.
 
 Supported schema subset: ``type`` object (``properties`` in declared order,
-``required``), array (``items``, ``minItems``, ``maxItems``), string
+``required``), array (``items``, ``prefixItems``, ``minItems``, ``maxItems``), string
 (``minLength``, ``maxLength``, standard escapes), integer (``minimum``, ``maximum``), number
 (``minimum``, ``maximum``, ``exclusiveMinimum``, ``exclusiveMaximum``, ``multipleOf``),
 boolean, null, plus ``enum`` and ``const`` of any JSON values, and ``anyOf``. Output is
