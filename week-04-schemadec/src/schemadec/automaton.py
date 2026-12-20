@@ -349,6 +349,23 @@ class Automaton:
                 self._cache.popitem(last=False)
         return out
 
+    def forced(self, states: frozenset, alphabet, limit: int = 64) -> str:
+        """The characters the schema dictates from here, before any real choice.
+
+        Follows states while exactly one character is allowed and the
+        document could not end instead. After ``{"`` in a schema with fixed
+        key order, that is the whole key and its ``":``. Empty if the next
+        character is already a choice.
+        """
+        out = []
+        while len(out) < limit and not self.complete(states):
+            options = self.allowed(states, alphabet)
+            if len(options) != 1:
+                break
+            out.append(options[0])
+            states = self.step(states, options[0])
+        return "".join(out)
+
     @property
     def hit_rate(self) -> float:
         total = self.hits + self.misses
