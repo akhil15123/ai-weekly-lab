@@ -60,6 +60,18 @@ def main():
             constrained_sample(lm, engine, np.random.default_rng(i), stats=st2)
         extra = f", cache hit rate {engine.hit_rate:.0%}" if isinstance(engine, Automaton) and engine.cache_size else ""
         print(f"  {name:<24} {1000 * (time.perf_counter() - t0) / st2.steps:.3f} ms{extra}")
+    print("\njump-forward: forced characters skip the LM (200 documents each):")
+    for ws in (0, 1):
+        engine = Automaton(PRODUCT_SCHEMA, whitespace=ws)
+        row = {}
+        for jf in (False, True):
+            st4 = DecodeStats()
+            t0 = time.perf_counter()
+            for i in range(N):
+                constrained_sample(lm, engine, np.random.default_rng(i), stats=st4, jump_forward=jf)
+            row[jf] = (st4.lm_calls / N, 1000 * (time.perf_counter() - t0) / N)
+        print(f"  whitespace={ws}: LM calls/doc {row[False][0]:.1f} -> {row[True][0]:.1f} "
+              f"({1 - row[True][0] / row[False][0]:.0%} fewer), ms/doc {row[False][1]:.2f} -> {row[True][1]:.2f}")
     print("\nexamples:")
     for t in fixed[:3]:
         print(" ", t)
