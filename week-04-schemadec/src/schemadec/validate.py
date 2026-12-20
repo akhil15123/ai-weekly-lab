@@ -38,8 +38,15 @@ def errors(schema: dict, value, path: str = "$") -> list[str]:
             out.append(f"{path}: too few items")
         if schema.get("maxItems") is not None and len(value) > schema["maxItems"]:
             out.append(f"{path}: too many items")
+        prefix = schema.get("prefixItems", [])
+        rest = schema.get("items", False if prefix else {})
         for n, v in enumerate(value):
-            out += errors(schema.get("items", {}), v, f"{path}[{n}]")
+            if n < len(prefix):
+                out += errors(prefix[n], v, f"{path}[{n}]")
+            elif rest is False:
+                out.append(f"{path}[{n}]: no items allowed past the prefix")
+            else:
+                out += errors(rest, v, f"{path}[{n}]")
         return out
     if t == "string":
         if not isinstance(value, str):

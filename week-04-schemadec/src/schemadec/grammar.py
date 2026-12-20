@@ -305,10 +305,29 @@ def then(positions: Iterator[int], rest) -> Iterator[int]:
             yield from rest(j)
 
 
+def array_shape(schema: dict):
+    """(schema for item n, minItems, effective maxItems, number of prefix items).
+
+    ``prefixItems`` fixes the schema of the first items (a tuple); later items
+    use ``items``. ``items: false`` forbids items past the prefix, and so does
+    leaving ``items`` out when there is a prefix, since this subset has no
+    schema for "any value".
+    """
+    prefix = schema.get("prefixItems", [])
+    rest = schema.get("items", False if prefix else {})
+    lo, hi = schema.get("minItems", 0), schema.get("maxItems")
+    if rest is False:
+        hi = len(prefix) if hi is None else min(hi, len(prefix))
+
+    def item_for(n: int) -> dict:
+        return prefix[n] if n < len(prefix) else rest
+
+    return item_for, lo, hi, len(prefix)
+
+
 def m_array(schema: dict, s: str, i: int, ws: int = 0) -> Iterator[int]:
     """'[' gap (item gap (',' gap item gap)*)? ']'"""
-    item = schema.get("items", {})
-    lo, hi = schema.get("minItems", 0), schema.get("maxItems")
+    item_for, lo, hi, _ = array_shape(schema)
 
     def after_item(j: int, count: int) -> Iterator[int]:
         if count >= lo:
@@ -317,7 +336,8 @@ def m_array(schema: dict, s: str, i: int, ws: int = 0) -> Iterator[int]:
             yield from then(lit(s, j, ","), lambda k: then(gap(s, k, ws), lambda g: items(g, count)))
 
     def items(j: int, count: int) -> Iterator[int]:
-        yield from then(match(item, s, j, ws), lambda k: then(gap(s, k, ws), lambda g: after_item(g, count + 1)))
+        yield from then(match(item_for(count), s, j, ws),
+                        lambda k: then(gap(s, k, ws), lambda g: after_item(g, count + 1)))
 
     def body(j: int) -> Iterator[int]:
         if lo == 0:

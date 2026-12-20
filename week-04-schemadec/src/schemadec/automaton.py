@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 from collections import OrderedDict
 
-from .grammar import (ESCAPE_DONE, NumberSpec, WS_CHARS, MAX_FRACTION_DIGITS, MAX_INT_DIGITS, STRING_CHARS, _overlaps, _reachable,
+from .grammar import (ESCAPE_DONE, NumberSpec, array_shape, WS_CHARS, MAX_FRACTION_DIGITS, MAX_INT_DIGITS, STRING_CHARS, _overlaps, _reachable,
                       canonical_escape, escape_step)
 
 DIGITS = "0123456789"
@@ -248,9 +248,8 @@ def _gap(ws: int, nxt: Node) -> Node:
 
 def _array(schema: dict, nxt: Node, ws: int) -> Node:
     """'[' gap (item gap (',' gap item gap)*)? ']'"""
-    item = schema.get("items", {})
-    lo, hi = schema.get("minItems", 0), schema.get("maxItems")
-    cap = hi if hi is not None else lo
+    item_for, lo, hi, n_prefix = array_shape(schema)
+    cap = hi if hi is not None else max(lo, n_prefix)  # past this, every item looks the same
     item_at: dict[int, Node] = {}
 
     def item_node(count: int) -> Node:
@@ -263,7 +262,7 @@ def _array(schema: dict, nxt: Node, ws: int) -> Node:
                 options.append(Lit("]", nxt))
             if hi is None or done < hi:
                 options.append(Lit(",", _gap(ws, Lazy(lambda d=done: item_node(d)))))
-            item_at[key] = compile_schema(item, _gap(ws, Alt(options)), ws)
+            item_at[key] = compile_schema(item_for(key), _gap(ws, Alt(options)), ws)
         return item_at[key]
 
     first = []
