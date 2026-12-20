@@ -88,7 +88,17 @@ def constrained_sample_weighted(lm, grammar: Grammar | Automaton, rng: np.random
     The weight is log P_LM(doc) - log P_mask(doc), which telescopes to the sum
     of log(kept mass) over the steps: how much probability the mask had to
     throw away to produce this document. It is exact at temperature 1.
+
+    With ``jump_forward`` (automaton only), a run of characters the schema
+    dictates (keys, `":`, closing brackets) is appended at once without
+    calling the LM. The text distribution is unchanged, since those
+    characters had probability 1 under the mask anyway, but the LM runs only
+    where there is a choice. The returned weight then leaves out the forced
+    steps, so it is no longer P_LM / P_mask; ``importance_resample`` does not
+    use jump-forward.
     """
+    if jump_forward and not isinstance(grammar, Automaton):
+        raise ValueError("jump_forward needs an Automaton")
     st = stats if stats is not None else DecodeStats()
     ids = encode(EOS + prompt)
     text = ""
