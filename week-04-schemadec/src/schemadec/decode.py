@@ -16,6 +16,8 @@ class DecodeStats:
     steps: int = 0
     forced: int = 0  # steps where the mask left exactly one character
     kept_mass: list[float] = field(default_factory=list)  # LM mass the mask allowed, on free steps
+    lm_calls: int = 0  # forward passes of the LM
+    jumped: int = 0  # characters emitted by jump-forward without asking the LM
 
     @property
     def mean_kept_mass(self) -> float:
@@ -63,17 +65,17 @@ def sample(lm, rng: np.random.Generator, prompt: str = "", max_chars: int = 400,
 
 
 def constrained_sample(lm, grammar: Grammar | Automaton, rng: np.random.Generator, prompt: str = "", max_chars: int = 400,
-                       temperature: float = 1.0, stats: DecodeStats | None = None) -> str:
+                       temperature: float = 1.0, stats: DecodeStats | None = None, jump_forward: bool = False) -> str:
     """Sample with every step masked to characters the schema still allows.
 
     See ``constrained_sample_weighted`` for the details; this returns only the text.
     """
-    return constrained_sample_weighted(lm, grammar, rng, prompt, max_chars, temperature, stats)[0]
+    return constrained_sample_weighted(lm, grammar, rng, prompt, max_chars, temperature, stats, jump_forward)[0]
 
 
 def constrained_sample_weighted(lm, grammar: Grammar | Automaton, rng: np.random.Generator, prompt: str = "",
                                 max_chars: int = 400, temperature: float = 1.0,
-                                stats: DecodeStats | None = None) -> tuple[str, float]:
+                                stats: DecodeStats | None = None, jump_forward: bool = False) -> tuple[str, float]:
     """Masked sampling that also returns the document's log importance weight.
 
     The LM's distribution is restricted to the allowed characters and
@@ -93,11 +95,23 @@ def constrained_sample_weighted(lm, grammar: Grammar | Automaton, rng: np.random
     incremental = isinstance(grammar, Automaton)
     states = grammar.start() if incremental else None
     log_weight = 0.0
-    for _ in range(max_chars):
+    while len(text) < max_chars:
+        if jump_forward:
+            run = grammar.forced(states, ALPHABET[:-1])
+            if run:
+                text += run
+                ids.extend(INDEX[c] for c in run)
+                for c in run:
+                    states = grammar.step(states, c)
+                st.steps += len(run)
+                st.forced += len(run)
+                st.jumped += len(run)
+                continue
         m = automaton_mask(grammar, states) if incremental else mask_for(grammar, text)
         if not m.any():
             raise RuntimeError(f"dead end after {text!r}")
         p = lm.probs(ids)
+        st.lm_calls += 1
         kept = float(p[m].sum())
         log_weight += np.log(kept)
         st.steps += 1
