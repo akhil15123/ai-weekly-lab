@@ -9,6 +9,7 @@ Each week lives in its own folder with its own README, tests and roadmap.
 | 02 | [paperclip-crew](week-02-paperclip-crew) | Researcher/writer/reviewer agent crew on the Paperclip orchestrator |
 | 03 | [specdec](week-03-specdec) | Speculative decoding from scratch, with exactness tests |
 | 04 | [schemadec](week-04-schemadec) | Schema-constrained decoding: JSON-schema grammars as next-character masks |
+| 05 | [hybridsearch](week-05-hybridsearch) | Hybrid retrieval: BM25 + dense vectors + rank fusion + a learned reranker |
 
 ## Layout
 
