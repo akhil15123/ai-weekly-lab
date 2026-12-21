@@ -14,9 +14,11 @@ KINDS = ("code", "paraphrase", "mixed", "all")
 
 def main():
     train, test = build(seed=1), build(seed=0)
-    reranker = HybridSearcher(train.docs).fit_reranker(train.queries, train.relevant)
+    trained = HybridSearcher(train.docs)
+    reranker = trained.fit_reranker(train.queries, train.relevant)
+    router = trained.fit_router(train.queries, train.relevant)
     s = HybridSearcher(test.docs)
-    s.reranker = reranker
+    s.reranker, s.router = reranker, router
     print(f"{len(test.docs)} articles, {len(test.queries)} queries; reranker trained on a separate corpus\n")
     res = evaluate(s, test.queries, test.relevant, test.kinds)
     print("nDCG@10".ljust(10) + "".join(k.rjust(12) for k in KINDS) + "   recall@10   ms/query")
@@ -28,6 +30,7 @@ def main():
         row = "".join(f"{res[m][k]['ndcg@10']:>12.2f}" for k in KINDS)
         print(f"{m:<10}{row}{res[m]['all']['recall@10']:>12.2f}{ms:>11.2f}")
     print("\nreranker weights:", reranker.describe())
+    print("router weights:  ", router.describe())
     for i in (0, 100, 200):
         q, rel = test.queries[i], test.relevant[i]
         print(f"\n{test.kinds[i]} query: {q!r} ({len(rel)} relevant)")

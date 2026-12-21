@@ -12,8 +12,9 @@ def setup():
     train, test = build(seed=1), build(seed=0)
     trained = HybridSearcher(train.docs)
     reranker = trained.fit_reranker(train.queries, train.relevant)
+    router = trained.fit_router(train.queries, train.relevant)
     s = HybridSearcher(test.docs)
-    s.reranker = reranker
+    s.reranker, s.router = reranker, router
     return test, s, evaluate(s, test.queries, test.relevant, test.kinds)
 
 
@@ -51,6 +52,7 @@ def test_the_reranker_beats_every_single_retriever_and_fusion(setup):
     _, _, res = setup
     nd = {m: r["all"]["ndcg@10"] for m, r in res.items()}
     assert nd["rerank"] > max(nd["bm25"], nd["dense"], nd["rrf"], nd["weighted"]) + 0.1
+    assert nd["rerank"] >= nd["adaptive"]
     assert res["rerank"]["mixed"]["ndcg@10"] > 0.9
 
 

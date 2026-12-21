@@ -9,10 +9,12 @@ import numpy as np
 from .bm25 import BM25
 from .dense import LSA
 from .fusion import rrf, weighted
+from .metrics import ndcg_at
 from .rerank import Reranker, pair_features
+from .router import FusionRouter, query_features
 from .text import tokenize
 
-METHODS = ("bm25", "dense", "rrf", "weighted", "rerank")
+METHODS = ("bm25", "dense", "rrf", "weighted", "adaptive", "rerank")
 
 
 class HybridSearcher:
@@ -24,14 +26,21 @@ class HybridSearcher:
         self.doc_terms = [set(tokenize(d)) for d in self.docs]
         self.candidates, self.rrf_k, self.alpha = candidates, rrf_k, alpha
         self.reranker: Reranker | None = None
+        self.router: FusionRouter | None = None
 
     def rrf(self, query: str) -> list[tuple[int, float]]:
         n = self.candidates
         return rrf([self.bm25.search(query, n), self.dense.search(query, n)], k=self.rrf_k)
 
-    def weighted(self, query: str) -> list[tuple[int, float]]:
-        n = self.candidates
-        return weighted([self.bm25.search(query, n), self.dense.search(query, n)], [self.alpha, 1 - self.alpha])
+    def weighted(self, query: str, alpha: float | None = None) -> list[tuple[int, float]]:
+        n, a = self.candidates, self.alpha if alpha is None else alpha
+        return weighted([self.bm25.search(query, n), self.dense.search(query, n)], [a, 1 - a])
+
+    def adaptive(self, query: str) -> list[tuple[int, float]]:
+        """Weighted fusion with the keyword weight the router predicts for this query."""
+        if self.router is None:
+            raise RuntimeError("train a router first (fit_router)")
+        return self.weighted(query, self.router.predict(query_features(self, query)))
 
     def rerank(self, query: str) -> list[tuple[int, float]]:
         if self.reranker is None:
@@ -45,7 +54,7 @@ class HybridSearcher:
             return self.bm25.search(query, k)
         if method == "dense":
             return self.dense.search(query, k)
-        if method in ("rrf", "weighted", "rerank"):
+        if method in ("rrf", "weighted", "adaptive", "rerank"):
             return getattr(self, method)(query)[:k]
         raise ValueError(f"unknown method {method!r}; pick one of {METHODS}")
 
@@ -60,3 +69,17 @@ class HybridSearcher:
     def fit_reranker(self, queries: Sequence[str], relevant: Sequence[set[int]], **kw) -> Reranker:
         self.reranker = Reranker.fit(*self.training_data(queries, relevant), **kw)
         return self.reranker
+
+    def best_alphas(self, queries: Sequence[str], relevant: Sequence[set[int]], grid: int = 11) -> np.ndarray:
+        """Per query, the keyword weight with the best nDCG@10 (mean of the tied best)."""
+        alphas = np.linspace(0, 1, grid)
+        out = []
+        for q, rel in zip(queries, relevant):
+            nd = np.array([ndcg_at([d for d, _ in self.weighted(q, a)], rel, 10) for a in alphas])
+            out.append(alphas[nd >= nd.max() - 1e-12].mean())
+        return np.array(out)
+
+    def fit_router(self, queries: Sequence[str], relevant: Sequence[set[int]], **kw) -> FusionRouter:
+        x = np.stack([query_features(self, q) for q in queries])
+        self.router = FusionRouter.fit(x, self.best_alphas(queries, relevant), **kw)
+        return self.router
