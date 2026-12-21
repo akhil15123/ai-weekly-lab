@@ -1,0 +1,73 @@
+"""A small learned reranker over hybrid candidates.
+
+A cross-encoder reads query and document together and scores the pair. With
+no pretrained model to hand, this one reads them together through a few
+pair features instead, and learns how to weigh them from labelled queries:
+
+* ``bm25``: keyword score, divided by the best keyword score among the candidates
+* ``dense``: cosine similarity of the dense vectors
+* ``rarest``: does the document contain the query's rarest term (an ID, a code)?
+* ``coverage``: share of query terms the document contains
+* ``rrf``: the fused rank score, so the model can fall back on fusion
+
+Logistic regression, trained by gradient descent with L2. The features are
+relative to the query's candidates, not the corpus, so a model trained on one
+corpus transfers to another.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Sequence
+
+import numpy as np
+
+from .text import tokenize
+
+FEATURES = ("bm25", "dense", "rarest", "coverage", "rrf")
+
+
+def pair_features(searcher, query: str, candidates: Sequence[int]) -> np.ndarray:
+    """One row of ``FEATURES`` per candidate document."""
+    terms = list(dict.fromkeys(tokenize(query)))
+    bm = searcher.bm25.scores(query)
+    dense = searcher.dense.scores(query)
+    fused = dict(searcher.rrf(query))
+    best = max((bm[d] for d in candidates), default=0.0) or 1.0
+    rarest = max(terms, key=searcher.bm25.idf) if terms else None
+    rows = []
+    for d in candidates:
+        words = searcher.doc_terms[d]
+        rows.append([
+            bm[d] / best,
+            dense[d],
+            float(rarest in words) if rarest else 0.0,
+            sum(t in words for t in terms) / len(terms) if terms else 0.0,
+            60 * fused.get(d, 0.0),
+        ])
+    return np.array(rows, dtype=float).reshape(len(candidates), len(FEATURES))
+
+
+@dataclass
+class Reranker:
+    weights: np.ndarray
+    bias: float
+
+    @classmethod
+    def fit(cls, x: np.ndarray, y: np.ndarray, l2: float = 1e-3, lr: float = 0.5, epochs: int = 2000) -> "Reranker":
+        w, b = np.zeros(x.shape[1]), 0.0
+        pos = max(y.mean(), 1e-9)
+        sample_w = np.where(y == 1, 0.5 / pos, 0.5 / max(1 - pos, 1e-9))  # balance the classes
+        sample_w /= sample_w.sum()
+        for _ in range(epochs):
+            p = 1 / (1 + np.exp(-(x @ w + b)))
+            g = sample_w * (p - y)
+            w -= lr * (x.T @ g + l2 * w)
+            b -= lr * g.sum()
+        return cls(w, float(b))
+
+    def score(self, x: np.ndarray) -> np.ndarray:
+        return x @ self.weights + self.bias
+
+    def describe(self) -> dict[str, float]:
+        return {f: round(float(w), 3) for f, w in zip(FEATURES, self.weights)}
