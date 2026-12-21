@@ -17,8 +17,9 @@ can be traced.
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                     # 26 tests
-python examples/benchmark.py
+pytest -q                     # 31 tests
+python examples/sweep.py
+python examples/benchmark.py, sweep.py
 ```
 
 ## Results
@@ -78,6 +79,35 @@ alpha * bm25 + (1 - alpha) * dense. The reranker then puts most of its
 weight on it (7.5) and the rest on dense similarity and the rarest-term
 flag.
 
+## Tuning fusion
+
+`python examples/sweep.py` sweeps each fusion setting (nDCG@10, all queries):
+
+| RRF k | 1 | 3 | 10 | 30 | 60 | 300 |
+|--|--:|--:|--:|--:|--:|--:|
+| all | **0.68** | 0.63 | 0.53 | 0.47 | 0.44 | 0.42 |
+| code | 0.74 | 0.66 | 0.51 | 0.43 | 0.39 | 0.35 |
+
+| candidates per list | 5 | 10 | 20 | 50 | 100 |
+|--|--:|--:|--:|--:|--:|
+| RRF (k = 60) | **0.63** | 0.55 | 0.42 | 0.44 | 0.44 |
+| weighted (alpha = 0.5) | 0.71 | 0.71 | 0.61 | 0.69 | 0.70 |
+
+| keyword weight alpha | 0 | 0.2 | 0.4 | 0.6 | 0.8 | 1 |
+|--|--:|--:|--:|--:|--:|--:|
+| all | 0.39 | 0.53 | 0.64 | 0.72 | **0.74** | 0.70 |
+
+- The usual default k = 60 is the worst choice here. A small k makes RRF
+  trust the top of each list, which matters when one list is noise for the
+  query; a large k flattens ranks so much that "somewhere in both lists"
+  beats "first in one".
+- Shallow candidate lists help RRF for the same reason: they cut the noisy
+  list's tail. Past 50 nothing changes.
+- Weighted fusion is not monotone in depth, because min-max normalisation
+  uses the lowest score in the list, so the depth changes every score.
+- The best fixed alpha (0.8, nDCG 0.74) is still well below query-aware
+  fusion (0.86). Tuning one global knob can't fix a per-query problem.
+
 ## The benchmark
 
 `hybridsearch.data.build()` writes articles about one product and one issue,
@@ -135,6 +165,9 @@ another. Learned weights: mix 7.5, dense 4.5, rarest term 2.5, coverage
   the query kind, predictions are clipped to [0, 1], ridge recovers a known
   linear target, adaptive fusion trained on one corpus beats fixed fusion on
   another, and the `mix` feature lifts the reranker.
+- Sweeps restore the searcher's settings (even on error), alpha 0 and 1
+  reproduce dense and BM25, smaller RRF k is better on this benchmark, and
+  candidate depth stops mattering past 50.
 - Logistic regression separates a linear problem with the right signs.
 
 ## Layout
@@ -150,6 +183,7 @@ src/hybridsearch/
   search.py    HybridSearcher: every method over one corpus
   metrics.py   nDCG, recall, MRR
   evaluate.py  per-method, per-query-kind scores
+  sweep.py     sweeps over RRF k, fusion weight and candidate depth
   data.py      synthetic help-desk benchmark
-examples/benchmark.py
+examples/benchmark.py, sweep.py
 ```
