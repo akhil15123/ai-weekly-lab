@@ -1,0 +1,40 @@
+"""Every retrieval method on the synthetic help-desk benchmark.
+
+Run: python examples/benchmark.py
+"""
+
+import time
+
+from hybridsearch import METHODS, HybridSearcher
+from hybridsearch.data import build
+from hybridsearch.evaluate import evaluate
+
+KINDS = ("code", "paraphrase", "mixed", "all")
+
+
+def main():
+    train, test = build(seed=1), build(seed=0)
+    reranker = HybridSearcher(train.docs).fit_reranker(train.queries, train.relevant)
+    s = HybridSearcher(test.docs)
+    s.reranker = reranker
+    print(f"{len(test.docs)} articles, {len(test.queries)} queries; reranker trained on a separate corpus\n")
+    res = evaluate(s, test.queries, test.relevant, test.kinds)
+    print("nDCG@10".ljust(10) + "".join(k.rjust(12) for k in KINDS) + "   recall@10   ms/query")
+    for m in METHODS:
+        t0 = time.perf_counter()
+        for q in test.queries:
+            s.search(q, m)
+        ms = 1000 * (time.perf_counter() - t0) / len(test.queries)
+        row = "".join(f"{res[m][k]['ndcg@10']:>12.2f}" for k in KINDS)
+        print(f"{m:<10}{row}{res[m]['all']['recall@10']:>12.2f}{ms:>11.2f}")
+    print("\nreranker weights:", reranker.describe())
+    for i in (0, 100, 200):
+        q, rel = test.queries[i], test.relevant[i]
+        print(f"\n{test.kinds[i]} query: {q!r} ({len(rel)} relevant)")
+        for m in ("bm25", "dense", "rerank"):
+            top = [d for d, _ in s.search(q, m, 5)]
+            print(f"  {m:<7}", " ".join("✓" if d in rel else "·" for d in top))
+
+
+if __name__ == "__main__":
+    main()
