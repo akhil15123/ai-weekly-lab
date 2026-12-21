@@ -17,7 +17,7 @@ can be traced.
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                     # 20 tests
+pytest -q                     # 26 tests
 python examples/benchmark.py
 ```
 
@@ -32,7 +32,8 @@ python examples/benchmark.py
 | dense (LSA) | 0.11 | **0.92** | 0.15 | 0.39 | 0.51 |
 | reciprocal rank fusion | 0.39 | 0.59 | 0.35 | 0.44 | 0.66 |
 | weighted score fusion | 0.85 | 0.56 | 0.67 | 0.69 | 0.84 |
-| fusion + learned reranker | 0.99 | 0.72 | **1.00** | **0.90** | **0.92** |
+| query-aware fusion | **1.00** | 0.85 | 0.73 | 0.86 | 0.96 |
+| fusion + learned reranker | **1.00** | 0.86 | **1.00** | **0.95** | **0.98** |
 
 What this shows:
 
@@ -48,9 +49,34 @@ What this shows:
   signal: "the document contains the query's rarest term" settles code
   queries, dense similarity settles paraphrases. Mixed queries (a code plus a
   paraphrased issue), where every other method fails, go to 1.00.
-- Paraphrase queries are still below dense alone (0.72 vs 0.92): the
-  reranker has one set of weights for all queries. Query-aware weighting is
-  on the roadmap.
+- **One fusion weight can't fit every query.** Letting a tiny router pick
+  the weight per query lifts weighted fusion from 0.69 to 0.86 with no
+  reranker at all, and feeding its choice to the reranker lifts that from
+  0.90 to 0.95 (paraphrases 0.72 to 0.86).
+
+## Query-aware fusion
+
+The best keyword weight `alpha` for weighted fusion depends entirely on the
+query (mean nDCG@10 on the training corpus):
+
+| alpha | 0 | 0.3 | 0.5 | 0.7 | 1 |
+|--|--:|--:|--:|--:|--:|
+| code queries | 0.13 | 0.54 | 0.87 | 1.00 | 1.00 |
+| paraphrase queries | **0.90** | 0.78 | 0.62 | 0.49 | 0.36 |
+| mixed queries | 0.14 | 0.45 | 0.62 | **0.74** | **0.74** |
+| all | 0.39 | 0.59 | 0.70 | **0.75** | 0.70 |
+
+`FusionRouter` (`router.py`) predicts alpha from three things it can read
+off the query before searching: how rare its rarest term is, the share of
+terms the dense model has no vector for, and its length. The training target
+for each query is the alpha with the best nDCG on a grid; a ridge regression
+fits it. Learned weights: rare 0.68, out-of-vocabulary 0.66, length -0.15.
+Code queries get alpha around 0.7, paraphrases around 0.2.
+
+The router's choice also goes to the reranker as a sixth feature, `mix` =
+alpha * bm25 + (1 - alpha) * dense. The reranker then puts most of its
+weight on it (7.5) and the rest on dense similarity and the rarest-term
+flag.
 
 ## The benchmark
 
@@ -86,12 +112,13 @@ neural bi-encoder would plug into.
 with k = 60, and a convex combination of min-max normalised scores.
 
 **Reranker** (`rerank.py`): a cross-encoder scores query and document
-together. This one does it through five pair features (normalised BM25,
-dense cosine, contains-rarest-query-term, query-term coverage, RRF score) and
+together. This one does it through six pair features (normalised BM25,
+dense cosine, contains-rarest-query-term, query-term coverage, RRF score,
+and the router's per-query mix) and
 logistic regression trained with class balancing. The features are relative
 to the query's candidates, so weights trained on one corpus transfer to
-another. Learned weights: dense 7.4, rarest term 3.1, RRF 1.1, BM25 1.0,
-coverage -1.8.
+another. Learned weights: mix 7.5, dense 4.5, rarest term 2.5, coverage
+-2.0, BM25 -0.4, RRF 0.0.
 
 ## What the tests check
 
@@ -104,6 +131,10 @@ coverage -1.8.
 - The corpus has the right shape, unique codes and consistent relevance sets.
 - End to end: BM25 wins code queries, dense wins paraphrases by a wide margin,
   and the reranker beats every single method and both fusions overall.
+- The router: query features flag codes, the best alpha per query follows
+  the query kind, predictions are clipped to [0, 1], ridge recovers a known
+  linear target, adaptive fusion trained on one corpus beats fixed fusion on
+  another, and the `mix` feature lifts the reranker.
 - Logistic regression separates a linear problem with the right signs.
 
 ## Layout
@@ -115,6 +146,7 @@ src/hybridsearch/
   dense.py     LSA embeddings and cosine search
   fusion.py    reciprocal rank fusion, weighted score fusion
   rerank.py    pair features and a logistic-regression reranker
+  router.py    query features and the per-query fusion weight
   search.py    HybridSearcher: every method over one corpus
   metrics.py   nDCG, recall, MRR
   evaluate.py  per-method, per-query-kind scores
