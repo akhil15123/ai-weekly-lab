@@ -67,6 +67,7 @@ class HybridSearcher:
         return np.vstack(xs), np.concatenate(ys)
 
     def fit_reranker(self, queries: Sequence[str], relevant: Sequence[set[int]], **kw) -> Reranker:
+        """Train the reranker. Fit the router first to give it the query-aware ``mix`` feature."""
         self.reranker = Reranker.fit(*self.training_data(queries, relevant), **kw)
         return self.reranker
 

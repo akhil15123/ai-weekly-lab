@@ -9,6 +9,8 @@ pair features instead, and learns how to weigh them from labelled queries:
 * ``rarest``: does the document contain the query's rarest term (an ID, a code)?
 * ``coverage``: share of query terms the document contains
 * ``rrf``: the fused rank score, so the model can fall back on fusion
+* ``mix``: alpha * bm25 + (1 - alpha) * dense, with alpha from the searcher's
+  ``FusionRouter`` (0.5 without one), so the weighting can depend on the query
 
 Logistic regression, trained by gradient descent with L2. The features are
 relative to the query's candidates, not the corpus, so a model trained on one
@@ -22,9 +24,10 @@ from typing import Sequence
 
 import numpy as np
 
+from .router import query_features
 from .text import tokenize
 
-FEATURES = ("bm25", "dense", "rarest", "coverage", "rrf")
+FEATURES = ("bm25", "dense", "rarest", "coverage", "rrf", "mix")
 
 
 def pair_features(searcher, query: str, candidates: Sequence[int]) -> np.ndarray:
@@ -35,6 +38,8 @@ def pair_features(searcher, query: str, candidates: Sequence[int]) -> np.ndarray
     fused = dict(searcher.rrf(query))
     best = max((bm[d] for d in candidates), default=0.0) or 1.0
     rarest = max(terms, key=searcher.bm25.idf) if terms else None
+    router = getattr(searcher, "router", None)
+    alpha = router.predict(query_features(searcher, query)) if router is not None else 0.5
     rows = []
     for d in candidates:
         words = searcher.doc_terms[d]
@@ -44,6 +49,7 @@ def pair_features(searcher, query: str, candidates: Sequence[int]) -> np.ndarray
             float(rarest in words) if rarest else 0.0,
             sum(t in words for t in terms) / len(terms) if terms else 0.0,
             60 * fused.get(d, 0.0),
+            alpha * bm[d] / best + (1 - alpha) * dense[d],
         ])
     return np.array(rows, dtype=float).reshape(len(candidates), len(FEATURES))
 

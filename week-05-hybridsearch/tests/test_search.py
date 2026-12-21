@@ -11,8 +11,8 @@ from hybridsearch.rerank import FEATURES, Reranker, pair_features
 def setup():
     train, test = build(seed=1), build(seed=0)
     trained = HybridSearcher(train.docs)
-    reranker = trained.fit_reranker(train.queries, train.relevant)
     router = trained.fit_router(train.queries, train.relevant)
+    reranker = trained.fit_reranker(train.queries, train.relevant)
     s = HybridSearcher(test.docs)
     s.reranker, s.router = reranker, router
     return test, s, evaluate(s, test.queries, test.relevant, test.kinds)

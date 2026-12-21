@@ -15,8 +15,8 @@ KINDS = ("code", "paraphrase", "mixed", "all")
 def main():
     train, test = build(seed=1), build(seed=0)
     trained = HybridSearcher(train.docs)
-    reranker = trained.fit_reranker(train.queries, train.relevant)
     router = trained.fit_router(train.queries, train.relevant)
+    reranker = trained.fit_reranker(train.queries, train.relevant)
     s = HybridSearcher(test.docs)
     s.reranker, s.router = reranker, router
     print(f"{len(test.docs)} articles, {len(test.queries)} queries; reranker trained on a separate corpus\n")
