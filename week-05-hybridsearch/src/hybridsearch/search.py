@@ -64,17 +64,21 @@ class HybridSearcher:
             return getattr(self, method)(query)[:k]
         raise ValueError(f"unknown method {method!r}; pick one of {METHODS}")
 
-    def training_data(self, queries: Sequence[str], relevant: Sequence[set[int]]) -> tuple[np.ndarray, np.ndarray]:
-        xs, ys = [], []
-        for q, rel in zip(queries, relevant):
+    def training_data(self, queries: Sequence[str], relevant: Sequence[set[int]]
+                      ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """(features, labels, query index) over every query's candidates."""
+        xs, ys, gs = [], [], []
+        for i, (q, rel) in enumerate(zip(queries, relevant)):
             cands = [d for d, _ in self.rrf(q)]
             xs.append(pair_features(self, q, cands))
             ys.append(np.array([d in rel for d in cands], dtype=float))
-        return np.vstack(xs), np.concatenate(ys)
+            gs.append(np.full(len(cands), i))
+        return np.vstack(xs), np.concatenate(ys), np.concatenate(gs)
 
     def fit_reranker(self, queries: Sequence[str], relevant: Sequence[set[int]], **kw) -> Reranker:
         """Train the reranker. Fit the router first to give it the query-aware ``mix`` feature."""
-        self.reranker = Reranker.fit(*self.training_data(queries, relevant), **kw)
+        x, y, _ = self.training_data(queries, relevant)
+        self.reranker = Reranker.fit(x, y, **kw)
         return self.reranker
 
     def best_alphas(self, queries: Sequence[str], relevant: Sequence[set[int]], grid: int = 11) -> np.ndarray:
