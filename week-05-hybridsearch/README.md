@@ -17,7 +17,7 @@ can be traced.
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                     # 31 tests
+pytest -q                     # 37 tests
 python examples/sweep.py
 python examples/benchmark.py, sweep.py
 ```
@@ -30,6 +30,8 @@ python examples/benchmark.py, sweep.py
 | nDCG@10 | code | paraphrase | mixed | all | recall@10 |
 |--|--:|--:|--:|--:|--:|
 | BM25 | **1.00** | 0.34 | 0.75 | 0.70 | 0.80 |
+| BM25 + RM3 feedback | 0.99 | 0.37 | 0.80 | 0.72 | 0.80 |
+| BM25 + feedback from dense | 0.91 | 0.71 | 0.69 | 0.77 | 0.89 |
 | dense (LSA) | 0.11 | **0.92** | 0.15 | 0.39 | 0.51 |
 | reciprocal rank fusion | 0.39 | 0.59 | 0.35 | 0.44 | 0.66 |
 | weighted score fusion | 0.85 | 0.56 | 0.67 | 0.69 | 0.84 |
@@ -78,6 +80,39 @@ The router's choice also goes to the reranker as a sixth feature, `mix` =
 alpha * bm25 + (1 - alpha) * dense. The reranker then puts most of its
 weight on it (7.5) and the rest on dense similarity and the rarest-term
 flag.
+
+## Query expansion: keyword search that learns synonyms
+
+RM3 pseudo-relevance feedback (`prf.py`) runs the query, treats the top
+results as relevant, and adds the words they share to the query, weighted by
+sum_d P(t | d) P(d | q). Two changes were needed on this corpus:
+
+- Plain RM3 added the generic support words ("support", "ticket", "problem"),
+  which are frequent everywhere. Multiplying each candidate's weight by its
+  idf fixes that.
+- With idf weighting, the one-off model codes of the feedback articles won
+  instead. A term found in a single article can't match anything else, so
+  those are never added.
+
+Even then, classic RM3 barely helps (0.70 to 0.72): BM25's own top results
+for a paraphrased query are mostly wrong articles, and feedback amplifies
+whatever the first search found. Taking the feedback articles from the
+**dense** retriever instead fixes the source: keyword search picks up
+"laptop", "cell" and "drains" from articles the dense model found for
+"notebook battery depletes". BM25 paraphrase nDCG goes from 0.34 to 0.71
+(0.88 with more feedback weight, at a cost on code queries):
+
+| feedback from | docs | original weight | code | paraphrase | mixed | all |
+|--|--:|--:|--:|--:|--:|--:|
+| none (BM25) | | | 1.00 | 0.34 | 0.75 | 0.70 |
+| BM25 | 10 | 0.5 | 0.99 | 0.37 | 0.80 | 0.72 |
+| dense | 5 | 0.3 | 0.51 | **0.88** | 0.39 | 0.60 |
+| dense | 10 | 0.5 | 0.91 | 0.71 | 0.69 | **0.77** |
+| dense | 10 | 0.7 | 1.00 | 0.47 | 0.77 | 0.75 |
+| RRF | 10 | 0.7 | 1.00 | 0.41 | 0.75 | 0.72 |
+
+Expansion is a single keyword index at query time, so no fusion step is
+needed, but it still trails query-aware fusion (0.86).
 
 ## Tuning fusion
 
@@ -165,6 +200,9 @@ another. Learned weights: mix 7.5, dense 4.5, rarest term 2.5, coverage
   the query kind, predictions are clipped to [0, 1], ridge recovers a known
   linear target, adaptive fusion trained on one corpus beats fixed fusion on
   another, and the `mix` feature lifts the reranker.
+- RM3: expansions keep the query, sum to one and respect the original
+  weight, one-off terms are never added, dense feedback adds real synonyms,
+  original weight 1 is plain BM25, and dense feedback beats BM25 feedback.
 - Sweeps restore the searcher's settings (even on error), alpha 0 and 1
   reproduce dense and BM25, smaller RRF k is better on this benchmark, and
   candidate depth stops mattering past 50.
@@ -178,6 +216,7 @@ src/hybridsearch/
   bm25.py      inverted index and Okapi BM25
   dense.py     LSA embeddings and cosine search
   fusion.py    reciprocal rank fusion, weighted score fusion
+  prf.py       RM3 query expansion with any feedback retriever
   rerank.py    pair features and a logistic-regression reranker
   router.py    query features and the per-query fusion weight
   search.py    HybridSearcher: every method over one corpus

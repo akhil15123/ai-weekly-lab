@@ -7,7 +7,7 @@
 - [x] Benchmark where keyword and dense search fail on different queries
 - [x] Query-aware fusion: predict per query how much to trust keyword vs dense
 - [x] Sweep RRF k, fusion weight and candidate depth, and chart the trade-offs
-- [ ] Pseudo-relevance feedback (RM3) query expansion for BM25
+- [x] Pseudo-relevance feedback (RM3) query expansion for BM25, including feedback from the dense side
 - [ ] Pairwise (RankNet-style) reranker training instead of pointwise
 - [ ] Approximate nearest neighbours (IVF or HNSW) for the dense side, with recall vs speed
 - [ ] Neural bi-encoder and cross-encoder through sentence-transformers as optional backends
