@@ -69,7 +69,7 @@ class Reranker:
     bias: float
 
     @classmethod
-    def fit(cls, x: np.ndarray, y: np.ndarray, l2: float = 1e-3, lr: float = 0.5, epochs: int = 2000) -> "Reranker":
+    def fit(cls, x: np.ndarray, y: np.ndarray, l2: float = 1e-5, lr: float = 2.0, epochs: int = 4000) -> "Reranker":
         w, b = np.zeros(x.shape[1]), 0.0
         pos = max(y.mean(), 1e-9)
         sample_w = np.where(y == 1, 0.5 / pos, 0.5 / max(1 - pos, 1e-9))  # balance the classes
