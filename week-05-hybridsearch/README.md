@@ -17,7 +17,7 @@ can be traced.
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                     # 37 tests
+pytest -q                     # 41 tests
 python examples/sweep.py
 python examples/benchmark.py, sweep.py
 ```
@@ -36,7 +36,7 @@ python examples/benchmark.py, sweep.py
 | reciprocal rank fusion | 0.39 | 0.59 | 0.35 | 0.44 | 0.66 |
 | weighted score fusion | 0.85 | 0.56 | 0.67 | 0.69 | 0.84 |
 | query-aware fusion | **1.00** | 0.85 | 0.73 | 0.86 | 0.96 |
-| fusion + learned reranker | **1.00** | 0.86 | **1.00** | **0.95** | **0.98** |
+| fusion + learned reranker | **1.00** | **0.94** | **0.96** | **0.97** | **0.99** |
 
 What this shows:
 
@@ -55,7 +55,9 @@ What this shows:
 - **One fusion weight can't fit every query.** Letting a tiny router pick
   the weight per query lifts weighted fusion from 0.69 to 0.86 with no
   reranker at all, and feeding its choice to the reranker lifts that from
-  0.90 to 0.95 (paraphrases 0.72 to 0.86).
+  0.90 to 0.95 (paraphrases 0.72 to 0.86). Training the reranker longer
+  with lighter L2 takes it to 0.97, with paraphrases (0.94) now above dense
+  search alone (0.92).
 
 ## Query-aware fusion
 
@@ -78,7 +80,7 @@ Code queries get alpha around 0.7, paraphrases around 0.2.
 
 The router's choice also goes to the reranker as a sixth feature, `mix` =
 alpha * bm25 + (1 - alpha) * dense. The reranker then puts most of its
-weight on it (7.5) and the rest on dense similarity and the rarest-term
+weight on it (21) and the rest on dense similarity and the rarest-term
 flag.
 
 ## Query expansion: keyword search that learns synonyms
@@ -179,11 +181,33 @@ with k = 60, and a convex combination of min-max normalised scores.
 **Reranker** (`rerank.py`): a cross-encoder scores query and document
 together. This one does it through six pair features (normalised BM25,
 dense cosine, contains-rarest-query-term, query-term coverage, RRF score,
-and the router's per-query mix) and
-logistic regression trained with class balancing. The features are relative
-to the query's candidates, so weights trained on one corpus transfer to
-another. Learned weights: mix 7.5, dense 4.5, rarest term 2.5, coverage
--2.0, BM25 -0.4, RRF 0.0.
+and the router's per-query mix), trained one of two ways. The features are
+relative to the query's candidates, so weights trained on one corpus
+transfer to another. Pointwise learned weights: mix 21.0, dense 9.4, rarest
+term 3.8, coverage -6.4, BM25 -1.4, RRF -1.3.
+
+### Pointwise or pairwise?
+
+The pointwise reranker is logistic regression with class balancing: "is
+this candidate relevant?". The pairwise one is RankNet: for every
+(relevant, non-relevant) pair of the same query it minimises
+log(1 + exp(-(s_pos - s_neg))), each query weighted equally. It only learns
+the order inside a query, which is what nDCG measures.
+
+| objective | code | paraphrase | mixed | all |
+|--|--:|--:|--:|--:|
+| pointwise, L2 1e-3, lr 0.5, 2,000 steps (first version) | 1.000 | 0.860 | 0.996 | 0.952 |
+| pairwise, L2 1e-3, lr 0.5, 2,000 steps | 1.000 | 0.810 | 0.996 | 0.936 |
+| pointwise, L2 1e-5, lr 2, 4,000 steps | 1.000 | **0.937** | 0.962 | 0.967 |
+| pairwise, L2 1e-5, lr 2, 4,000 steps | 1.000 | 0.928 | **0.986** | **0.971** |
+
+Pairwise training looked worse at first, but that was the regularisation: a
+pairwise loss has no fixed scale, so the same L2 shrinks it much harder.
+With lighter L2 and longer training, both objectives improve and pairwise
+comes out slightly ahead overall. Most of the gain came from the tuning
+rather than the objective. The tests also build a problem where each query
+shifts one feature by an offset tied to how many relevant items it has:
+pointwise training leans on that offset, pairwise training ignores it.
 
 ## What the tests check
 
@@ -200,6 +224,9 @@ another. Learned weights: mix 7.5, dense 4.5, rarest term 2.5, coverage
   the query kind, predictions are clipped to [0, 1], ridge recovers a known
   linear target, adaptive fusion trained on one corpus beats fixed fusion on
   another, and the `mix` feature lifts the reranker.
+- Pairwise training: RankNet learns the order inside each query and ignores
+  per-query offsets that pointwise training leans on, refuses data with no
+  pairs, and clears 0.95 nDCG end to end.
 - RM3: expansions keep the query, sum to one and respect the original
   weight, one-off terms are never added, dense feedback adds real synonyms,
   original weight 1 is plain BM25, and dense feedback beats BM25 feedback.
@@ -217,7 +244,7 @@ src/hybridsearch/
   dense.py     LSA embeddings and cosine search
   fusion.py    reciprocal rank fusion, weighted score fusion
   prf.py       RM3 query expansion with any feedback retriever
-  rerank.py    pair features and a logistic-regression reranker
+  rerank.py    pair features, pointwise and pairwise (RankNet) rerankers
   router.py    query features and the per-query fusion weight
   search.py    HybridSearcher: every method over one corpus
   metrics.py   nDCG, recall, MRR

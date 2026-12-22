@@ -8,7 +8,7 @@
 - [x] Query-aware fusion: predict per query how much to trust keyword vs dense
 - [x] Sweep RRF k, fusion weight and candidate depth, and chart the trade-offs
 - [x] Pseudo-relevance feedback (RM3) query expansion for BM25, including feedback from the dense side
-- [ ] Pairwise (RankNet-style) reranker training instead of pointwise
+- [x] Pairwise (RankNet-style) reranker training, compared with pointwise
 - [ ] Approximate nearest neighbours (IVF or HNSW) for the dense side, with recall vs speed
 - [ ] Neural bi-encoder and cross-encoder through sentence-transformers as optional backends
 - [ ] Load BEIR-format datasets (corpus.jsonl, queries.jsonl, qrels) and report on a real one
