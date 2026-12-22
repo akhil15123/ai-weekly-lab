@@ -10,11 +10,12 @@ from .bm25 import BM25
 from .dense import LSA
 from .fusion import rrf, weighted
 from .metrics import ndcg_at
+from .prf import RM3
 from .rerank import Reranker, pair_features
 from .router import FusionRouter, query_features
 from .text import tokenize
 
-METHODS = ("bm25", "dense", "rrf", "weighted", "adaptive", "rerank")
+METHODS = ("bm25", "rm3", "rm3_dense", "dense", "rrf", "weighted", "adaptive", "rerank")
 
 
 class HybridSearcher:
@@ -24,6 +25,9 @@ class HybridSearcher:
         self.bm25 = BM25(self.docs)
         self.dense = LSA(self.docs, dim=dim)
         self.doc_terms = [set(tokenize(d)) for d in self.docs]
+        # BM25 with feedback from its own top 10 (classic RM3), and from the dense top 10
+        self.rm3 = RM3(self.bm25, self.docs, fb_docs=10, orig_weight=0.5)
+        self.rm3_dense = RM3(self.bm25, self.docs, fb_docs=10, orig_weight=0.5, feedback=self.dense.search)
         self.candidates, self.rrf_k, self.alpha = candidates, rrf_k, alpha
         self.reranker: Reranker | None = None
         self.router: FusionRouter | None = None
@@ -54,6 +58,8 @@ class HybridSearcher:
             return self.bm25.search(query, k)
         if method == "dense":
             return self.dense.search(query, k)
+        if method in ("rm3", "rm3_dense"):
+            return getattr(self, method).search(query, k)
         if method in ("rrf", "weighted", "adaptive", "rerank"):
             return getattr(self, method)(query)[:k]
         raise ValueError(f"unknown method {method!r}; pick one of {METHODS}")
