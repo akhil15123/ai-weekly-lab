@@ -75,10 +75,19 @@ class HybridSearcher:
             gs.append(np.full(len(cands), i))
         return np.vstack(xs), np.concatenate(ys), np.concatenate(gs)
 
-    def fit_reranker(self, queries: Sequence[str], relevant: Sequence[set[int]], **kw) -> Reranker:
-        """Train the reranker. Fit the router first to give it the query-aware ``mix`` feature."""
-        x, y, _ = self.training_data(queries, relevant)
-        self.reranker = Reranker.fit(x, y, **kw)
+    def fit_reranker(self, queries: Sequence[str], relevant: Sequence[set[int]], objective: str = "pointwise",
+                     **kw) -> Reranker:
+        """Train the reranker ("pointwise" or "pairwise").
+
+        Fit the router first to give it the query-aware ``mix`` feature.
+        """
+        x, y, groups = self.training_data(queries, relevant)
+        if objective == "pointwise":
+            self.reranker = Reranker.fit(x, y, **kw)
+        elif objective == "pairwise":
+            self.reranker = Reranker.fit_pairwise(x, y, groups, **kw)
+        else:
+            raise ValueError(f"unknown objective {objective!r}")
         return self.reranker
 
     def best_alphas(self, queries: Sequence[str], relevant: Sequence[set[int]], grid: int = 11) -> np.ndarray:

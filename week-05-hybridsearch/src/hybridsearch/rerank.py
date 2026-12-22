@@ -12,7 +12,16 @@ pair features instead, and learns how to weigh them from labelled queries:
 * ``mix``: alpha * bm25 + (1 - alpha) * dense, with alpha from the searcher's
   ``FusionRouter`` (0.5 without one), so the weighting can depend on the query
 
-Logistic regression, trained by gradient descent with L2. The features are
+Two ways to train it, both gradient descent with L2:
+
+* ``fit`` (pointwise): logistic regression on "is this candidate relevant".
+* ``fit_pairwise`` (RankNet): for every relevant / non-relevant pair of
+  candidates of the same query, minimise log(1 + exp(-(s_pos - s_neg))).
+  It only learns to order candidates within a query, which is what ranking
+  metrics measure, so it isn't distracted by queries whose scores are all
+  high or all low. Every query weighs the same, however many pairs it has.
+
+The features are
 relative to the query's candidates, not the corpus, so a model trained on one
 corpus transfers to another.
 """
@@ -71,6 +80,32 @@ class Reranker:
             w -= lr * (x.T @ g + l2 * w)
             b -= lr * g.sum()
         return cls(w, float(b))
+
+    @classmethod
+    def fit_pairwise(cls, x: np.ndarray, y: np.ndarray, groups: np.ndarray, l2: float = 1e-5, lr: float = 2.0,
+                     epochs: int = 4000) -> "Reranker":
+        pos_idx, neg_idx, pair_w = [], [], []
+        queries = np.unique(groups)
+        for g in queries:
+            members = np.flatnonzero(groups == g)
+            pos, neg = members[y[members] == 1], members[y[members] == 0]
+            if len(pos) == 0 or len(neg) == 0:
+                continue
+            p, n = np.meshgrid(pos, neg, indexing="ij")
+            pos_idx.append(p.ravel())
+            neg_idx.append(n.ravel())
+            pair_w.append(np.full(p.size, 1.0 / p.size))
+        if not pos_idx:
+            raise ValueError("no query has both relevant and non-relevant candidates")
+        diff = x[np.concatenate(pos_idx)] - x[np.concatenate(neg_idx)]
+        pw = np.concatenate(pair_w)
+        pw /= pw.sum()
+        w = np.zeros(x.shape[1])
+        for _ in range(epochs):
+            margin = diff @ w
+            g = -pw / (1 + np.exp(margin))          # d/dmargin of log(1 + exp(-margin))
+            w -= lr * (diff.T @ g + l2 * w)
+        return cls(w, 0.0)                           # a bias never changes an order
 
     def score(self, x: np.ndarray) -> np.ndarray:
         return x @ self.weights + self.bias
