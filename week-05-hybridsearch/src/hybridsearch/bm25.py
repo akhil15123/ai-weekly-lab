@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter, defaultdict
-from typing import Sequence
+from typing import Mapping, Sequence
 
 import numpy as np
 
@@ -34,10 +34,14 @@ class BM25:
         return math.log(1 + (self.n - df + 0.5) / (df + 0.5))
 
     def scores(self, query: str) -> np.ndarray:
+        return self.scores_weighted(Counter(tokenize(query)))
+
+    def scores_weighted(self, terms: Mapping[str, float]) -> np.ndarray:
+        """BM25 with a weight per query term (a repeated term counts once per repeat)."""
         out = np.zeros(self.n)
         norm = self.k1 * (1 - self.b + self.b * self.lengths / self.avgdl)
-        for term in tokenize(query):
-            idf = self.idf(term)
+        for term, weight in terms.items():
+            idf = weight * self.idf(term)
             for i, tf in self.postings.get(term, ()):
                 out[i] += idf * tf * (self.k1 + 1) / (tf + norm[i])
         return out
