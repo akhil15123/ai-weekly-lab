@@ -29,6 +29,12 @@ def main():
         ms = 1000 * (time.perf_counter() - t0) / len(test.queries)
         row = "".join(f"{res[m][k]['ndcg@10']:>12.2f}" for k in KINDS)
         print(f"{m:<10}{row}{res[m]['all']['recall@10']:>12.2f}{ms:>11.2f}")
+    print("\nreranker objective (nDCG@10):")
+    for objective in ("pointwise", "pairwise"):
+        s.reranker = trained.fit_reranker(train.queries, train.relevant, objective=objective)
+        r = evaluate(s, test.queries, test.relevant, test.kinds, methods=("rerank",))["rerank"]
+        print(f"  {objective:<10}" + "".join(f"{r[k]['ndcg@10']:>12.3f}" for k in KINDS))
+    s.reranker = reranker
     print("\nreranker weights:", reranker.describe())
     print("router weights:  ", router.describe())
     for i in (0, 100, 200):
