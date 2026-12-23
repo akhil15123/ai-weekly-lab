@@ -13,6 +13,6 @@
 - [ ] Neural bi-encoder and cross-encoder through sentence-transformers as optional backends
 - [ ] Load BEIR-format datasets (corpus.jsonl, queries.jsonl, qrels) and report on a real one
 - [ ] Chunking for long documents, with passage-level vs document-level scoring
-- [ ] Hard-negative mining: train the reranker on the near misses each retriever ranks highest
+- [x] Hard-negative mining: train the reranker on the near misses each retriever ranks highest
 - [ ] Sweep LSA dimension and min_df, and show where synonyms stop merging
 - [x] Explain a ranking: per-feature contribution to each result's reranker score

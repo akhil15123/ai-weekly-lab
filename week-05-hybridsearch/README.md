@@ -17,7 +17,7 @@ can be traced.
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                     # 46 tests
+pytest -q                     # 50 tests
 python examples/sweep.py
 python examples/explain.py    # or: python examples/explain.py "laptop battery dies"
 python examples/benchmark.py, sweep.py, explain.py
@@ -110,7 +110,41 @@ The code is worth +3.8 through `rarest`, but the wrong article matches
 both issue words exactly and leads by 0.24 on `mix`, which at weight 21 is
 worth about 5. The reranker's weights trust the fused score more than the
 code here, which points at what to try next: training on exactly these near
-misses (hard negatives).
+misses (hard negatives, below). The mined reranker puts the right article
+first.
+
+## Hard negatives
+
+Training on every candidate means most negatives are easy: articles about a
+different product and issue that no retriever would rank high anyway.
+`fit_reranker(..., hard_depth=5)` keeps only the negatives that BM25, dense
+search or the current reranker put in their top 5 (the near misses), and
+`rounds=3` mines again with each new reranker, so later rounds train on the
+previous round's own mistakes.
+
+| objective | negatives | code | paraphrase | mixed | all |
+|--|--|--:|--:|--:|--:|
+| pointwise | all | 1.000 | 0.937 | 0.962 | 0.967 |
+| pointwise | hard, top 5 | 1.000 | 0.851 | 1.000 | 0.950 |
+| pointwise | hard, 3 rounds | 1.000 | 0.916 | 0.996 | 0.971 |
+| pairwise | all | 1.000 | 0.928 | 0.986 | 0.971 |
+| pairwise | hard, top 5 | 1.000 | 0.921 | 1.000 | 0.974 |
+| pairwise | hard, 3 rounds | 1.000 | **0.941** | **1.000** | **0.980** |
+
+- Mixed queries, where the trap is an article that repeats the query's issue
+  words, are solved every time once those articles are in the training set.
+- One round of shallow mining costs paraphrase queries, especially for the
+  pointwise model: the training set loses most of the evidence about what
+  a merely related article looks like. Iterating gives some of it back,
+  because the reranker's own mistakes are added as negatives.
+- Pairwise training benefits most, since it only compares positives with
+  negatives of the same query, and those comparisons are now the hard ones.
+- The mined pairwise reranker learns a strongly negative weight on query
+  term coverage (-11.8): matching every issue word without the code is what
+  near misses look like. In the explanation example above, that moves the
+  right article from 6th to 1st.
+
+## Query expansion: keyword search that learns synonyms
 
 ## Query expansion: keyword search that learns synonyms
 
@@ -259,6 +293,10 @@ pointwise training leans on that offset, pairwise training ignores it.
 - RM3: expansions keep the query, sum to one and respect the original
   weight, one-off terms are never added, dense feedback adds real synonyms,
   original weight 1 is plain BM25, and dense feedback beats BM25 feedback.
+- Hard negatives are exactly the retrievers' top non-relevant results,
+  mining keeps every positive and under a quarter of the negatives, later
+  rounds include the reranker's own mistakes, and mined pairwise training
+  is at least as good overall and on mixed queries.
 - Explanations follow the reranked order, contributions add up to the
   score and equal value x weight, the code is what separates the right
   article on a code query, and the text format lists every result.
