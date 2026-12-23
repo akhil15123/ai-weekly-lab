@@ -15,4 +15,4 @@
 - [ ] Chunking for long documents, with passage-level vs document-level scoring
 - [ ] Hard-negative mining: train the reranker on the near misses each retriever ranks highest
 - [ ] Sweep LSA dimension and min_df, and show where synonyms stop merging
-- [ ] Explain a ranking: per-feature contribution to each result's reranker score
+- [x] Explain a ranking: per-feature contribution to each result's reranker score

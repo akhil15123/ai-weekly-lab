@@ -17,9 +17,10 @@ can be traced.
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                     # 41 tests
+pytest -q                     # 46 tests
 python examples/sweep.py
-python examples/benchmark.py, sweep.py
+python examples/explain.py    # or: python examples/explain.py "laptop battery dies"
+python examples/benchmark.py, sweep.py, explain.py
 ```
 
 ## Results
@@ -82,6 +83,34 @@ The router's choice also goes to the reranker as a sixth feature, `mix` =
 alpha * bm25 + (1 - alpha) * dense. The reranker then puts most of its
 weight on it (21) and the rest on dense similarity and the rarest-term
 flag.
+
+## Why is this first? Explaining a ranking
+
+`HybridSearcher.explain(query)` breaks each reranked score into its
+features' contributions (value x learned weight; they add up to the score
+with the bias), and `examples/explain.py` prints them:
+
+```
+code: 'ex-6859 noise'  (relevant: [68])
+1. doc 68   score  +4.32  mix +19.43  dense +6.73  coverage -6.36  rarest +3.80  rrf -2.48  bm25 -1.42
+2. doc 135  score  -4.00  mix +10.12  dense +7.47  coverage -3.18  rrf -2.51  bm25 -0.52
+```
+
+The right article wins on `mix` (the router put most weight on keywords for
+a query with a code) and `rarest`, which only it has. Explanations are most
+useful on failures. For the mixed query `gq-9323 volume crackles`, the
+article with the code ranks 6th:
+
+| | bm25 | dense | rarest | mix | score |
+|--|--:|--:|--:|--:|--:|
+| rank 1 (wrong article, says "volume crackles") | 1.00 | 0.77 | 0 | 0.91 | +2.71 |
+| rank 6 (right article, says "sound distorts") | 0.81 | 0.46 | 1 | 0.67 | +1.49 |
+
+The code is worth +3.8 through `rarest`, but the wrong article matches
+both issue words exactly and leads by 0.24 on `mix`, which at weight 21 is
+worth about 5. The reranker's weights trust the fused score more than the
+code here, which points at what to try next: training on exactly these near
+misses (hard negatives).
 
 ## Query expansion: keyword search that learns synonyms
 
@@ -230,6 +259,9 @@ pointwise training leans on that offset, pairwise training ignores it.
 - RM3: expansions keep the query, sum to one and respect the original
   weight, one-off terms are never added, dense feedback adds real synonyms,
   original weight 1 is plain BM25, and dense feedback beats BM25 feedback.
+- Explanations follow the reranked order, contributions add up to the
+  score and equal value x weight, the code is what separates the right
+  article on a code query, and the text format lists every result.
 - Sweeps restore the searcher's settings (even on error), alpha 0 and 1
   reproduce dense and BM25, smaller RRF k is better on this benchmark, and
   candidate depth stops mattering past 50.
@@ -251,5 +283,5 @@ src/hybridsearch/
   evaluate.py  per-method, per-query-kind scores
   sweep.py     sweeps over RRF k, fusion weight and candidate depth
   data.py      synthetic help-desk benchmark
-examples/benchmark.py, sweep.py
+examples/benchmark.py, sweep.py, explain.py
 ```
