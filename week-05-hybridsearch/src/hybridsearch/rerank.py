@@ -110,5 +110,9 @@ class Reranker:
     def score(self, x: np.ndarray) -> np.ndarray:
         return x @ self.weights + self.bias
 
+    def contributions(self, x: np.ndarray) -> np.ndarray:
+        """Each feature's share of each score: rows sum to ``score(x) - bias``."""
+        return x * self.weights
+
     def describe(self) -> dict[str, float]:
         return {f: round(float(w), 3) for f, w in zip(FEATURES, self.weights)}

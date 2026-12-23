@@ -11,7 +11,7 @@ from .dense import LSA
 from .fusion import rrf, weighted
 from .metrics import ndcg_at
 from .prf import RM3
-from .rerank import Reranker, pair_features
+from .rerank import FEATURES, Reranker, pair_features
 from .router import FusionRouter, query_features
 from .text import tokenize
 
@@ -52,6 +52,24 @@ class HybridSearcher:
         cands = [d for d, _ in self.rrf(query)]
         scores = self.reranker.score(pair_features(self, query, cands))
         return sorted(zip(cands, scores.tolist()), key=lambda x: (-x[1], x[0]))
+
+    def explain(self, query: str, k: int = 5) -> list[dict]:
+        """Why the reranker ranked the top ``k`` as it did.
+
+        For each result: its doc id, score, each feature's raw value and its
+        contribution (value x weight). Contributions plus ``bias`` equal the
+        score, so the biggest one is the reason the document is where it is.
+        """
+        if self.reranker is None:
+            raise RuntimeError("train a reranker first (fit_reranker)")
+        cands = [d for d, _ in self.rrf(query)]
+        x = pair_features(self, query, cands)
+        scores = self.reranker.score(x)
+        parts = self.reranker.contributions(x)
+        order = sorted(range(len(cands)), key=lambda i: (-scores[i], cands[i]))[:k]
+        return [{"doc": cands[i], "score": float(scores[i]), "bias": self.reranker.bias,
+                 "features": dict(zip(FEATURES, x[i].tolist())),
+                 "contributions": dict(zip(FEATURES, parts[i].tolist()))} for i in order]
 
     def search(self, query: str, method: str = "rrf", k: int = 10) -> list[tuple[int, float]]:
         if method == "bm25":
@@ -103,3 +121,16 @@ class HybridSearcher:
         x = np.stack([query_features(self, q) for q in queries])
         self.router = FusionRouter.fit(x, self.best_alphas(queries, relevant), **kw)
         return self.router
+
+
+def format_explanation(explanation: list[dict], docs: Sequence[str] | None = None, width: int = 48) -> str:
+    """A text table: one line per result, its score, and its features' contributions, largest first."""
+    lines = []
+    for rank, e in enumerate(explanation, start=1):
+        parts = sorted(e["contributions"].items(), key=lambda kv: -abs(kv[1]))
+        why = "  ".join(f"{f} {v:+.2f}" for f, v in parts if abs(v) >= 0.005)
+        head = f"{rank}. doc {e['doc']:<4} score {e['score']:+6.2f}  {why}"
+        lines.append(head)
+        if docs is not None:
+            lines.append("   " + docs[e["doc"]][:width])
+    return "\n".join(lines)
