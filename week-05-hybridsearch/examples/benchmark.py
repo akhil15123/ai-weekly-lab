@@ -31,10 +31,13 @@ def main():
         print(f"{m:<10}{row}{res[m]['all']['recall@10']:>12.2f}{ms:>11.2f}")
     print("\nreranker objective (nDCG@10):")
     for objective in ("pointwise", "pairwise"):
-        s.reranker = trained.fit_reranker(train.queries, train.relevant, objective=objective)
-        r = evaluate(s, test.queries, test.relevant, test.kinds, methods=("rerank",))["rerank"]
-        print(f"  {objective:<10}" + "".join(f"{r[k]['ndcg@10']:>12.3f}" for k in KINDS))
-    s.reranker = reranker
+        for label, kw in (("all negatives", {}), ("hard, top 5", {"hard_depth": 5}),
+                          ("hard, 3 rounds", {"hard_depth": 5, "rounds": 3})):
+            trained.reranker = None
+            s.reranker = trained.fit_reranker(train.queries, train.relevant, objective=objective, **kw)
+            r = evaluate(s, test.queries, test.relevant, test.kinds, methods=("rerank",))["rerank"]
+            print(f"  {objective:<10}{label:<16}" + "".join(f"{r[k]['ndcg@10']:>12.3f}" for k in KINDS))
+    s.reranker = trained.reranker = reranker
     print("\nreranker weights:", reranker.describe())
     print("router weights:  ", router.describe())
     for i in (0, 100, 200):
