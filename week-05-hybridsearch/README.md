@@ -104,7 +104,7 @@ article with the code ranks 6th:
 | | bm25 | dense | rarest | mix | score |
 |--|--:|--:|--:|--:|--:|
 | rank 1 (wrong article, says "volume crackles") | 1.00 | 0.77 | 0 | 0.91 | +2.71 |
-| rank 6 (right article, says "sound distorts") | 0.81 | 0.46 | 1 | 0.67 | +1.49 |
+| rank 6 (right article, says "sound stutters") | 0.81 | 0.46 | 1 | 0.67 | +1.49 |
 
 The code is worth +3.8 through `rarest`, but the wrong article matches
 both issue words exactly and leads by 0.24 on `mix`, which at weight 21 is
