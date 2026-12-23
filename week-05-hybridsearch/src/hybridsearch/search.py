@@ -82,30 +82,48 @@ class HybridSearcher:
             return getattr(self, method)(query)[:k]
         raise ValueError(f"unknown method {method!r}; pick one of {METHODS}")
 
-    def training_data(self, queries: Sequence[str], relevant: Sequence[set[int]]
+    def hard_negatives(self, query: str, relevant: set[int], depth: int) -> set[int]:
+        """Non-relevant documents in the top ``depth`` of BM25, dense or the current reranker."""
+        lists = [self.bm25.search(query, depth), self.dense.search(query, depth)]
+        if self.reranker is not None:
+            lists.append(self.rerank(query)[:depth])
+        return {d for ranking in lists for d, _ in ranking} - relevant
+
+    def training_data(self, queries: Sequence[str], relevant: Sequence[set[int]], hard_depth: int | None = None
                       ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """(features, labels, query index) over every query's candidates."""
+        """(features, labels, query index) over every query's candidates.
+
+        With ``hard_depth``, only the near misses are kept as negatives: those
+        in the top ``hard_depth`` of a retriever (see ``hard_negatives``).
+        """
         xs, ys, gs = [], [], []
         for i, (q, rel) in enumerate(zip(queries, relevant)):
             cands = [d for d, _ in self.rrf(q)]
+            if hard_depth is not None:
+                hard = self.hard_negatives(q, rel, hard_depth)
+                cands = [d for d in cands if d in rel or d in hard]
             xs.append(pair_features(self, q, cands))
             ys.append(np.array([d in rel for d in cands], dtype=float))
             gs.append(np.full(len(cands), i))
         return np.vstack(xs), np.concatenate(ys), np.concatenate(gs)
 
     def fit_reranker(self, queries: Sequence[str], relevant: Sequence[set[int]], objective: str = "pointwise",
-                     **kw) -> Reranker:
+                     hard_depth: int | None = None, rounds: int = 1, **kw) -> Reranker:
         """Train the reranker ("pointwise" or "pairwise").
 
         Fit the router first to give it the query-aware ``mix`` feature.
+        ``hard_depth`` trains on near-miss negatives only. With ``rounds`` > 1
+        each round mines again with the reranker from the round before, so
+        the next one trains on the mistakes the last one made.
         """
-        x, y, groups = self.training_data(queries, relevant)
-        if objective == "pointwise":
-            self.reranker = Reranker.fit(x, y, **kw)
-        elif objective == "pairwise":
-            self.reranker = Reranker.fit_pairwise(x, y, groups, **kw)
-        else:
+        if objective not in ("pointwise", "pairwise"):
             raise ValueError(f"unknown objective {objective!r}")
+        for _ in range(rounds):
+            x, y, groups = self.training_data(queries, relevant, hard_depth)
+            if objective == "pointwise":
+                self.reranker = Reranker.fit(x, y, **kw)
+            else:
+                self.reranker = Reranker.fit_pairwise(x, y, groups, **kw)
         return self.reranker
 
     def best_alphas(self, queries: Sequence[str], relevant: Sequence[set[int]], grid: int = 11) -> np.ndarray:
