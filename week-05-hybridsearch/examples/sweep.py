@@ -4,8 +4,8 @@ Run: python examples/sweep.py
 """
 
 from hybridsearch import HybridSearcher
-from hybridsearch.data import build
-from hybridsearch.sweep import sweep
+from hybridsearch.data import ISSUES, PRODUCTS, build
+from hybridsearch.sweep import sweep, sweep_dense
 
 KINDS = ("code", "paraphrase", "mixed", "all")
 
@@ -31,6 +31,12 @@ def main():
           sweep(s, "alpha", [0.0, 0.2, 0.4, 0.5, 0.6, 0.8, 1.0], *data, method="weighted"))
     table("weighted fusion: candidate depth (alpha = 0.5)",
           sweep(s, "candidates", [5, 10, 20, 50, 100], *data, method="weighted"))
+    groups = PRODUCTS + [slot for issue in ISSUES for slot in issue]
+    print("\ndense model alone: dimension and min_df (nDCG@10; cosine of synonyms vs unrelated words)")
+    print(f"{'min_df':>6} {'dim':>4} {'vocab':>6}" + "".join(k.rjust(12) for k in KINDS) + f"{'synonyms':>10}{'others':>8}")
+    for r in sweep_dense(c.docs, *data, dims=[4, 8, 16, 24, 32, 64, 128, 200], min_dfs=[1, 2], groups=groups):
+        print(f"{r['min_df']:>6} {r['dim']:>4} {r['vocab']:>6}" + "".join(f"{r[k]:>12.2f}" for k in KINDS)
+              + f"{r['synonyms']:>10.2f}{r['others']:>8.2f}")
 
 
 if __name__ == "__main__":
