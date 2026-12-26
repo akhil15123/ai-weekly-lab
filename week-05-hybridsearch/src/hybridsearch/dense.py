@@ -34,6 +34,14 @@ class LSA:
         self.dim = min(dim, len(s))
         self.components = vt[: self.dim]                  # dim x vocab
         self.doc_vectors = _normalise(x @ self.components.T)
+        self.index = None   # an ANN index (``use_ivf``); ``scores`` always stays exact
+
+    def use_ivf(self, n_lists: int = 16, n_probe: int = 4, seed: int = 0):
+        """Serve ``search`` from an IVF index over the document vectors."""
+        from .ann import IVF
+
+        self.index = IVF(self.doc_vectors, n_lists, n_probe, seed)
+        return self.index
 
     def _tfidf(self, tokens: list[str]) -> np.ndarray:
         v = np.zeros(len(self.vocab))
@@ -51,6 +59,8 @@ class LSA:
         return self.doc_vectors @ self.encode(query)
 
     def search(self, query: str, k: int = 10) -> list[tuple[int, float]]:
+        if self.index is not None:
+            return self.index.search_vector(self.encode(query), k)
         return top_k(self.scores(query), k)
 
 

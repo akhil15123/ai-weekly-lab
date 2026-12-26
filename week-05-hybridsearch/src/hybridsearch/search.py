@@ -20,10 +20,12 @@ METHODS = ("bm25", "rm3", "rm3_dense", "dense", "rrf", "weighted", "adaptive", "
 
 class HybridSearcher:
     def __init__(self, docs: Sequence[str], dim: int = 16, candidates: int = 50, rrf_k: int = 60,
-                 alpha: float = 0.5):
+                 alpha: float = 0.5, ivf_lists: int | None = None, ivf_probe: int = 4):
         self.docs = list(docs)
         self.bm25 = BM25(self.docs)
         self.dense = LSA(self.docs, dim=dim)
+        if ivf_lists:
+            self.dense.use_ivf(ivf_lists, ivf_probe)
         self.doc_terms = [set(tokenize(d)) for d in self.docs]
         # BM25 with feedback from its own top 10 (classic RM3), and from the dense top 10
         self.rm3 = RM3(self.bm25, self.docs, fb_docs=10, orig_weight=0.5)
