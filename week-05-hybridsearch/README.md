@@ -17,7 +17,7 @@ can be traced.
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                     # 50 tests
+pytest -q                     # 55 tests
 python examples/sweep.py
 python examples/explain.py    # or: python examples/explain.py "laptop battery dies"
 python examples/benchmark.py, sweep.py, explain.py
@@ -208,6 +208,35 @@ needed, but it still trails query-aware fusion (0.86).
 - The best fixed alpha (0.8, nDCG 0.74) is still well below query-aware
   fusion (0.86). Tuning one global knob can't fix a per-query problem.
 
+### The dense model's own knobs
+
+`sweep_dense` rebuilds the LSA model for each dimension and vocabulary
+cut-off. `synonyms` is the mean cosine between words of the same synonym set
+("laptop"/"notebook"), `others` between words of different sets:
+
+| min_df | dim | paraphrase | code | all | synonyms | others |
+|--:|--:|--:|--:|--:|--:|--:|
+| 2 | 4 | 0.31 | 0.08 | 0.15 | 0.67 | **0.23** |
+| 2 | 8 | 0.62 | 0.11 | 0.29 | 0.71 | 0.07 |
+| 2 | 16 | **0.92** | 0.11 | 0.39 | **0.82** | 0.01 |
+| 2 | 32 | 0.58 | 0.10 | 0.28 | 0.23 | 0.01 |
+| 2 | 64 | 0.39 | 0.12 | 0.22 | -0.13 | 0.00 |
+| 1 | 16 | 0.91 | 0.47 | 0.57 | 0.82 | 0.01 |
+| 1 | 200 | 0.34 | **0.99** | **0.72** | -0.27 | 0.00 |
+
+- Too few dimensions merge unrelated words too (others 0.23 at dim 4), so
+  printers and laptops blur together.
+- Around 16 dimensions (the corpus has 10 products and 8 issues) the
+  model keeps one direction per concept and synonyms share it: cosine 0.82,
+  paraphrase nDCG 0.92.
+- Past that, the extra dimensions are spent telling synonyms apart, and by
+  64 they point in unrelated or opposite directions. Synonyms stop merging
+  and paraphrase search falls to keyword level.
+- Keeping one-off words (min_df 1) lets the dense side see the codes. At
+  full rank (200 dimensions) LSA is just TF-IDF again: a keyword retriever
+  that wins code queries (0.99) and loses paraphrases (0.34). Dimension is
+  the dial between "meaning" and "exact words".
+
 ## The benchmark
 
 `hybridsearch.data.build()` writes articles about one product and one issue,
@@ -297,6 +326,9 @@ pointwise training leans on that offset, pairwise training ignores it.
   mining keeps every positive and under a quarter of the negatives, later
   rounds include the reranker's own mistakes, and mined pairwise training
   is at least as good overall and on mixed queries.
+- The dense sweep covers every setting, a middle dimension merges synonyms
+  best while too few merges unrelated words, paraphrase search peaks with
+  synonym merging, and keeping codes in the vocabulary helps code queries.
 - Explanations follow the reranked order, contributions add up to the
   score and equal value x weight, the code is what separates the right
   article on a code query, and the text format lists every result.
@@ -319,7 +351,7 @@ src/hybridsearch/
   search.py    HybridSearcher: every method over one corpus
   metrics.py   nDCG, recall, MRR
   evaluate.py  per-method, per-query-kind scores
-  sweep.py     sweeps over RRF k, fusion weight and candidate depth
+  sweep.py     sweeps over fusion settings and the dense model's dimension and min_df
   data.py      synthetic help-desk benchmark
 examples/benchmark.py, sweep.py, explain.py
 ```
