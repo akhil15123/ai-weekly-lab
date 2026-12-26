@@ -50,6 +50,11 @@ class IVF:
         self.n_probe = n_probe
         self.scanned = 0      # document vectors compared, summed over searches
 
+    @staticmethod
+    def exact(vectors: np.ndarray, q: np.ndarray, k: int = 10) -> list[tuple[int, float]]:
+        """Brute-force search over every vector: the reference IVF approximates."""
+        return top_k(vectors @ q, k)
+
     def search_vector(self, q: np.ndarray, k: int = 10, n_probe: int | None = None) -> list[tuple[int, float]]:
         probe = min(n_probe or self.n_probe, len(self.lists))
         cells = np.argsort(-(self.centroids @ q))[:probe]
