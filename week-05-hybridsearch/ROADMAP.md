@@ -9,7 +9,7 @@
 - [x] Sweep RRF k, fusion weight and candidate depth, and chart the trade-offs
 - [x] Pseudo-relevance feedback (RM3) query expansion for BM25, including feedback from the dense side
 - [x] Pairwise (RankNet-style) reranker training, compared with pointwise
-- [ ] Approximate nearest neighbours (IVF or HNSW) for the dense side, with recall vs speed
+- [x] Approximate nearest neighbours (IVF) for the dense side, with recall vs work
 - [ ] Neural bi-encoder and cross-encoder through sentence-transformers as optional backends
 - [ ] Load BEIR-format datasets (corpus.jsonl, queries.jsonl, qrels) and report on a real one
 - [ ] Chunking for long documents, with passage-level vs document-level scoring

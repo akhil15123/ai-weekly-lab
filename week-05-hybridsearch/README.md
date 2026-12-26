@@ -17,10 +17,11 @@ can be traced.
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                     # 55 tests
+pytest -q                     # 60 tests
 python examples/sweep.py
+python examples/ann.py
 python examples/explain.py    # or: python examples/explain.py "laptop battery dies"
-python examples/benchmark.py, sweep.py, explain.py
+python examples/benchmark.py, sweep.py, explain.py, ann.py
 ```
 
 ## Results
@@ -237,6 +238,32 @@ cut-off. `synonyms` is the mean cosine between words of the same synonym set
   that wins code queries (0.99) and loses paraphrases (0.34). Dimension is
   the dial between "meaning" and "exact words".
 
+## Approximate nearest neighbours
+
+`ann.py` adds an inverted-file index, the coarse quantiser behind FAISS's
+IndexIVFFlat: spherical k-means splits the document vectors into
+`n_lists` cells, and a query scans only the `n_probe` cells whose centroids
+are closest. `HybridSearcher(docs, ivf_lists=64, ivf_probe=2)` serves dense
+search from it while every feature score stays exact.
+
+On 3,200 articles (`python examples/ann.py`):
+
+| lists | probes | recall@10 vs exact | vectors scanned |
+|--:|--:|--:|--:|
+| 16 | 1 | 0.881 | 5.3% |
+| 16 | 2 | 0.996 | 10.9% |
+| 16 | 4 | 1.000 | 25.4% |
+| 64 | 1 | 0.914 | 3.1% |
+| 64 | 2 | **1.000** | **4.9%** |
+| 64 | 8 | 1.000 | 12.4% |
+
+Recall is perfect from scanning one vector in twenty, because the corpus
+really does have one cluster per product and issue. Wall-clock time does not
+improve at this size (0.02 ms exact against 0.016 ms with IVF): a 3,200 x 16
+matrix product is so cheap that Python overhead dominates. The vectors
+scanned are the honest cost, and they are what matters at millions of
+documents.
+
 ## The benchmark
 
 `hybridsearch.data.build()` writes articles about one product and one issue,
@@ -329,6 +356,10 @@ pointwise training leans on that offset, pairwise training ignores it.
 - The dense sweep covers every setting, a middle dimension merges synonyms
   best while too few merges unrelated words, paraphrase search peaks with
   synonym merging, and keeping codes in the vocabulary helps code queries.
+- IVF: k-means recovers separated clusters, every document sits in one
+  list, probing every list is exact, recall rises with probes while
+  scanning a fraction of the vectors, and the searcher keeps feature scores
+  exact.
 - Explanations follow the reranked order, contributions add up to the
   score and equal value x weight, the code is what separates the right
   article on a code query, and the text format lists every result.
@@ -344,6 +375,7 @@ src/hybridsearch/
   text.py      tokeniser (keeps codes like xr-4821 whole)
   bm25.py      inverted index and Okapi BM25
   dense.py     LSA embeddings and cosine search
+  ann.py       IVF approximate nearest neighbours (spherical k-means)
   fusion.py    reciprocal rank fusion, weighted score fusion
   prf.py       RM3 query expansion with any feedback retriever
   rerank.py    pair features, pointwise and pairwise (RankNet) rerankers
@@ -353,5 +385,5 @@ src/hybridsearch/
   evaluate.py  per-method, per-query-kind scores
   sweep.py     sweeps over fusion settings and the dense model's dimension and min_df
   data.py      synthetic help-desk benchmark
-examples/benchmark.py, sweep.py, explain.py
+examples/benchmark.py, sweep.py, explain.py, ann.py
 ```
