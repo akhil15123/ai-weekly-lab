@@ -16,3 +16,6 @@
 - [x] Hard-negative mining: train the reranker on the near misses each retriever ranks highest
 - [x] Sweep LSA dimension and min_df, and show where synonyms stop merging
 - [x] Explain a ranking: per-feature contribution to each result's reranker score
+- [ ] HNSW graph index next to IVF, compared on recall vs vectors scanned
+- [ ] Tune BM25 k1 and b per query kind, and see whether length normalisation matters for short articles
+- [ ] Graded relevance (exact article 2, same product and issue 1) and nDCG with gains
