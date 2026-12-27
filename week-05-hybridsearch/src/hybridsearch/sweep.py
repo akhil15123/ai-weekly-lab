@@ -70,3 +70,20 @@ def sweep_dense(docs: Sequence[str], queries, relevant, kinds, dims: Sequence[in
                 row["synonyms"], row["others"] = (round(x, 3) for x in synonym_similarity(lsa, groups))
             rows.append(row)
     return rows
+
+
+def sweep_bm25(searcher: HybridSearcher, k1s: Sequence[float], bs: Sequence[float], queries, relevant, kinds,
+               metric: str = "ndcg@10") -> list[dict]:
+    """Score keyword-only search for every (k1, b), then restore the searcher's values."""
+    bm = searcher.bm25
+    original = (bm.k1, bm.b)
+    rows = []
+    try:
+        for k1 in k1s:
+            for b in bs:
+                bm.k1, bm.b = k1, b
+                res = evaluate(searcher, queries, relevant, kinds, methods=("bm25",))["bm25"]
+                rows.append({"k1": k1, "b": b} | {kind: r[metric] for kind, r in res.items()})
+    finally:
+        bm.k1, bm.b = original
+    return rows
