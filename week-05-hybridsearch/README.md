@@ -17,7 +17,7 @@ can be traced.
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                     # 60 tests
+pytest -q                     # 66 tests
 python examples/sweep.py
 python examples/ann.py
 python examples/explain.py    # or: python examples/explain.py "laptop battery dies"
@@ -144,6 +144,42 @@ previous round's own mistakes.
   term coverage (-11.8): matching every issue word without the code is what
   near misses look like. In the explanation example above, that moves the
   right article from 6th to 1st.
+
+## Graded relevance
+
+Binary judgements say a code query has one right answer. A help-desk user
+asking about `ex-6859 noise` would also rather see other articles on the
+same product and issue than random ones. `build()` now also returns
+`grades`: 2 for the relevant articles, 1 for the other articles on that
+product and issue. `ndcg_graded` uses gain 2^grade - 1, and
+`evaluate(..., grades=...)` reports it next to binary nDCG.
+
+| method | binary nDCG@10 | graded nDCG@10 |
+|--|--:|--:|
+| BM25 | 0.70 | 0.54 |
+| dense | 0.39 | 0.42 |
+| query-aware fusion | 0.86 | 0.71 |
+| mined pairwise reranker | 0.98 | 0.80 |
+| + top-result boost 0.8 | **0.99** | **0.97** |
+
+The best reranker is perfect on code queries in binary terms but only 0.75
+graded: after the exact article it doesn't put the same-topic articles
+next. Two attempts:
+
+- **Training on grades** (pairwise, every pair whose grades differ) changes
+  nothing (0.80 to 0.80). This is the useful negative result: a code query
+  never names the product, so no feature of the query can tell the right
+  product's other articles from any other product's. The information isn't
+  in the query.
+- **Boosting by the top result** works, because the top result does know
+  the product. `HybridSearcher(docs, top_boost=0.8)` adds 0.8 x (the query's
+  score spread) x each result's dense cosine with the top result, and keeps
+  the top result first. Graded nDCG goes from 0.80 to 0.97 (code queries
+  0.75 to 0.99), and binary nDCG holds or improves (0.980 to 0.986), because
+  paraphrase queries also benefit from "more like the best match".
+
+The boost trusts the top result, so it can only help when the top result
+is right, which the reranker makes true almost every time here.
 
 ## Query expansion: keyword search that learns synonyms
 
@@ -360,6 +396,10 @@ pointwise training leans on that offset, pairwise training ignores it.
   list, probing every list is exact, recall rises with probes while
   scanning a fraction of the vectors, and the searcher keeps feature scores
   exact.
+- Graded nDCG matches hand computations and reduces to binary nDCG, corpus
+  grades are consistent, graded training needs the pairwise objective, and
+  the top-result boost keeps the top result and the result set while lifting
+  graded nDCG above 0.95 on code queries.
 - Explanations follow the reranked order, contributions add up to the
   score and equal value x weight, the code is what separates the right
   article on a code query, and the text format lists every result.
@@ -381,7 +421,7 @@ src/hybridsearch/
   rerank.py    pair features, pointwise and pairwise (RankNet) rerankers
   router.py    query features and the per-query fusion weight
   search.py    HybridSearcher: every method over one corpus
-  metrics.py   nDCG, recall, MRR
+  metrics.py   nDCG (binary and graded), recall, MRR
   evaluate.py  per-method, per-query-kind scores
   sweep.py     sweeps over fusion settings and the dense model's dimension and min_df
   data.py      synthetic help-desk benchmark
