@@ -91,8 +91,8 @@ class HybridSearcher:
             lists.append(self.rerank(query)[:depth])
         return {d for ranking in lists for d, _ in ranking} - relevant
 
-    def training_data(self, queries: Sequence[str], relevant: Sequence[set[int]], hard_depth: int | None = None
-                      ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    def training_data(self, queries: Sequence[str], relevant: Sequence[set[int]], hard_depth: int | None = None,
+                      grades: Sequence[dict[int, int]] | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """(features, labels, query index) over every query's candidates.
 
         With ``hard_depth``, only the near misses are kept as negatives: those
@@ -105,23 +105,30 @@ class HybridSearcher:
                 hard = self.hard_negatives(q, rel, hard_depth)
                 cands = [d for d in cands if d in rel or d in hard]
             xs.append(pair_features(self, q, cands))
-            ys.append(np.array([d in rel for d in cands], dtype=float))
+            if grades is None:
+                ys.append(np.array([d in rel for d in cands], dtype=float))
+            else:
+                ys.append(np.array([grades[i].get(d, 0) for d in cands], dtype=float))
             gs.append(np.full(len(cands), i))
         return np.vstack(xs), np.concatenate(ys), np.concatenate(gs)
 
     def fit_reranker(self, queries: Sequence[str], relevant: Sequence[set[int]], objective: str = "pointwise",
-                     hard_depth: int | None = None, rounds: int = 1, **kw) -> Reranker:
+                     hard_depth: int | None = None, rounds: int = 1,
+                     grades: Sequence[dict[int, int]] | None = None, **kw) -> Reranker:
         """Train the reranker ("pointwise" or "pairwise").
 
         Fit the router first to give it the query-aware ``mix`` feature.
         ``hard_depth`` trains on near-miss negatives only. With ``rounds`` > 1
         each round mines again with the reranker from the round before, so
-        the next one trains on the mistakes the last one made.
+        the next one trains on the mistakes the last one made. ``grades``
+        (pairwise only) trains on graded labels instead of relevant / not.
         """
         if objective not in ("pointwise", "pairwise"):
             raise ValueError(f"unknown objective {objective!r}")
+        if grades is not None and objective != "pairwise":
+            raise ValueError("graded training needs the pairwise objective")
         for _ in range(rounds):
-            x, y, groups = self.training_data(queries, relevant, hard_depth)
+            x, y, groups = self.training_data(queries, relevant, hard_depth, grades)
             if objective == "pointwise":
                 self.reranker = Reranker.fit(x, y, **kw)
             else:

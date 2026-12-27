@@ -17,8 +17,10 @@ Two ways to train it, both gradient descent with L2:
 * ``fit`` (pointwise): logistic regression on "is this candidate relevant".
 * ``fit_pairwise`` (RankNet): for every relevant / non-relevant pair of
   candidates of the same query, minimise log(1 + exp(-(s_pos - s_neg))).
-  It only learns to order candidates within a query, which is what ranking
-  metrics measure, so it isn't distracted by queries whose scores are all
+  With graded labels (``fit_reranker(..., grades=...)``) every pair with
+  different grades counts, so a partly relevant candidate is also taught to
+  beat an irrelevant one. It only learns to order candidates within a query,
+  which is what ranking metrics measure, so it isn't distracted by queries whose scores are all
   high or all low. Every query weighs the same, however many pairs it has.
 
 The features are
@@ -88,13 +90,15 @@ class Reranker:
         queries = np.unique(groups)
         for g in queries:
             members = np.flatnonzero(groups == g)
-            pos, neg = members[y[members] == 1], members[y[members] == 0]
-            if len(pos) == 0 or len(neg) == 0:
+            # every pair of candidates whose labels differ, the higher label first; with graded
+            # labels (0, 1, 2) that includes 2 over 1 and 1 over 0, not only relevant over not
+            p, n = np.meshgrid(members, members, indexing="ij")
+            keep = y[p] > y[n]
+            if not keep.any():
                 continue
-            p, n = np.meshgrid(pos, neg, indexing="ij")
-            pos_idx.append(p.ravel())
-            neg_idx.append(n.ravel())
-            pair_w.append(np.full(p.size, 1.0 / p.size))
+            pos_idx.append(p[keep])
+            neg_idx.append(n[keep])
+            pair_w.append(np.full(keep.sum(), 1.0 / keep.sum()))
         if not pos_idx:
             raise ValueError("no query has both relevant and non-relevant candidates")
         diff = x[np.concatenate(pos_idx)] - x[np.concatenate(neg_idx)]
