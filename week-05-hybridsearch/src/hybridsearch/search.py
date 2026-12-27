@@ -20,7 +20,7 @@ METHODS = ("bm25", "rm3", "rm3_dense", "dense", "rrf", "weighted", "adaptive", "
 
 class HybridSearcher:
     def __init__(self, docs: Sequence[str], dim: int = 16, candidates: int = 50, rrf_k: int = 60,
-                 alpha: float = 0.5, ivf_lists: int | None = None, ivf_probe: int = 4):
+                 alpha: float = 0.5, ivf_lists: int | None = None, ivf_probe: int = 4, top_boost: float = 0.0):
         self.docs = list(docs)
         self.bm25 = BM25(self.docs)
         self.dense = LSA(self.docs, dim=dim)
@@ -31,6 +31,7 @@ class HybridSearcher:
         self.rm3 = RM3(self.bm25, self.docs, fb_docs=10, orig_weight=0.5)
         self.rm3_dense = RM3(self.bm25, self.docs, fb_docs=10, orig_weight=0.5, feedback=self.dense.search)
         self.candidates, self.rrf_k, self.alpha = candidates, rrf_k, alpha
+        self.top_boost = top_boost
         self.reranker: Reranker | None = None
         self.router: FusionRouter | None = None
 
@@ -53,7 +54,27 @@ class HybridSearcher:
             raise RuntimeError("train a reranker first (fit_reranker)")
         cands = [d for d, _ in self.rrf(query)]
         scores = self.reranker.score(pair_features(self, query, cands))
-        return sorted(zip(cands, scores.tolist()), key=lambda x: (-x[1], x[0]))
+        ranked = sorted(zip(cands, scores.tolist()), key=lambda x: (-x[1], x[0]))
+        return self.boost_by_top(ranked) if self.top_boost else ranked
+
+    def boost_by_top(self, ranked: list[tuple[int, float]]) -> list[tuple[int, float]]:
+        """Pull up the results that resemble the top one.
+
+        A query like ``ex-6859 noise`` names one article but not its product,
+        so nothing in the query finds that product's other articles on the
+        same issue. The top result does know the product: every other result
+        gets ``top_boost`` x (the query's score spread) x its dense cosine with
+        the top result. The top result keeps its place.
+        """
+        if len(ranked) < 2:
+            return ranked
+        docs = [d for d, _ in ranked]
+        scores = np.array([s for _, s in ranked])
+        spread = float(scores.max() - scores.min()) or 1.0
+        sim = self.dense.doc_vectors[docs] @ self.dense.doc_vectors[docs[0]]
+        boosted = scores + self.top_boost * spread * sim
+        boosted[0] = max(boosted.max(), scores[0]) + 1.0     # the top result stays first
+        return sorted(zip(docs, boosted.tolist()), key=lambda x: (-x[1], x[0]))
 
     def explain(self, query: str, k: int = 5) -> list[dict]:
         """Why the reranker ranked the top ``k`` as it did.
