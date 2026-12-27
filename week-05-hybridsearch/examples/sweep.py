@@ -5,7 +5,7 @@ Run: python examples/sweep.py
 
 from hybridsearch import HybridSearcher
 from hybridsearch.data import ISSUES, PRODUCTS, build
-from hybridsearch.sweep import sweep, sweep_dense
+from hybridsearch.sweep import sweep, sweep_bm25, sweep_dense
 
 KINDS = ("code", "paraphrase", "mixed", "all")
 
@@ -37,6 +37,15 @@ def main():
     for r in sweep_dense(c.docs, *data, dims=[4, 8, 16, 24, 32, 64, 128, 200], min_dfs=[1, 2], groups=groups):
         print(f"{r['min_df']:>6} {r['dim']:>4} {r['vocab']:>6}" + "".join(f"{r[k]:>12.2f}" for k in KINDS)
               + f"{r['synonyms']:>10.2f}{r['others']:>8.2f}")
+
+    for label, corpus in (("uniform short articles (11-13 words)", c),
+                          ("varied lengths (9-84 words)", build(seed=0, filler=(2, 80)))):
+        print(f"\nBM25 k1 and b, {label} (nDCG@10)")
+        print(f"{'k1':>5} {'b':>5}" + "".join(k.rjust(12) for k in KINDS))
+        searcher = HybridSearcher(corpus.docs)
+        for r in sweep_bm25(searcher, [0.3, 0.9, 1.2, 2.0], [0.0, 0.25, 0.5, 0.75, 1.0],
+                            corpus.queries, corpus.relevant, corpus.kinds):
+            print(f"{r['k1']:>5} {r['b']:>5}" + "".join(f"{r[k]:>12.2f}" for k in KINDS))
 
 
 if __name__ == "__main__":
