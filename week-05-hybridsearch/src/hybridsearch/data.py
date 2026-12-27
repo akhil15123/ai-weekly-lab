@@ -14,6 +14,10 @@ Queries come in three kinds:
   Keyword search only finds the ones that happen to use the same words;
   dense search knows the synonyms are interchangeable.
 * ``mixed``: a code plus a paraphrased issue. Needs both.
+
+``grades`` holds graded judgements as well: 2 for the relevant articles, 1
+for the other articles on the same product and issue (for a code query, the
+right topic but the wrong unit).
 """
 
 from __future__ import annotations
@@ -59,6 +63,7 @@ class Corpus:
     queries: list[str] = field(default_factory=list)
     relevant: list[set[int]] = field(default_factory=list)
     kinds: list[str] = field(default_factory=list)
+    grades: list[dict[int, int]] = field(default_factory=list)  # graded judgements per query
 
 
 def _code(rng: random.Random, used: set[str]) -> str:
@@ -107,4 +112,6 @@ def build(per_pair: int = 4, queries_per_kind: int = 100, seed: int = 0) -> Corp
             c.queries.append(q)
             c.relevant.append(rel)
             c.kinds.append(kind)
+            # 2: answers the query; 1: same product and issue, so useful but not the one asked for
+            c.grades.append({x: 2 if x in rel else 1 for x in by_pair[(p, i)]})
     return c
