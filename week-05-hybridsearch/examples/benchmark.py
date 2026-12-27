@@ -37,6 +37,19 @@ def main():
             s.reranker = trained.fit_reranker(train.queries, train.relevant, objective=objective, **kw)
             r = evaluate(s, test.queries, test.relevant, test.kinds, methods=("rerank",))["rerank"]
             print(f"  {objective:<10}{label:<16}" + "".join(f"{r[k]['ndcg@10']:>12.3f}" for k in KINDS))
+    print("\ngraded nDCG@10 (exact article 2, same product and issue 1), mined pairwise reranker:")
+    trained.reranker = None
+    mined = trained.fit_reranker(train.queries, train.relevant, objective="pairwise", hard_depth=5, rounds=3)
+    for label, kw, boost in (("binary labels", {}, 0.0),
+                             ("graded labels", {"grades": train.grades}, 0.0),
+                             ("binary + top boost 0.8", {}, 0.8)):
+        trained.reranker = None
+        r = mined if not kw else trained.fit_reranker(train.queries, train.relevant, objective="pairwise",
+                                                      hard_depth=5, rounds=3, **kw)
+        s.reranker, s.top_boost = r, boost
+        g = evaluate(s, test.queries, test.relevant, test.kinds, methods=("rerank",), grades=test.grades)["rerank"]
+        print(f"  {label:<26}" + "".join(f"{g[k]['graded_ndcg@10']:>12.3f}" for k in KINDS))
+    s.top_boost = 0.0
     s.reranker = trained.reranker = reranker
     print("\nreranker weights:", reranker.describe())
     print("router weights:  ", router.describe())
