@@ -17,7 +17,7 @@ can be traced.
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                     # 66 tests
+pytest -q                     # 70 tests
 python examples/sweep.py
 python examples/ann.py
 python examples/explain.py    # or: python examples/explain.py "laptop battery dies"
@@ -245,6 +245,34 @@ needed, but it still trails query-aware fusion (0.86).
 - The best fixed alpha (0.8, nDCG 0.74) is still well below query-aware
   fusion (0.86). Tuning one global knob can't fix a per-query problem.
 
+### BM25's k1 and b
+
+On the standard corpus BM25's parameters change nothing (every setting is
+within 0.02 nDCG): all articles are 11-13 words and nearly every term
+appears once, so there is no length to normalise and no repetition to
+saturate. `build(filler=(2, 80))` makes articles of 9 to 84 words by
+padding them with generic support text, and then the parameters matter:
+
+| k1 | b = 0 | b = 0.5 | b = 0.75 | b = 1 |
+|--:|--:|--:|--:|--:|
+| 0.3 | **0.71** | 0.70 | 0.70 | 0.70 |
+| 1.2 | **0.71** | 0.70 | 0.66 | 0.62 |
+| 2.0 | **0.71** | 0.69 | 0.64 | 0.57 |
+
+(nDCG@10, all queries; code queries fall from 1.00 to 0.80 at k1 = 2, b = 1.)
+
+- Length normalisation (b) assumes a long document is long because it covers
+  more topics, so each match means less. Here length is only padding: the
+  long article with the code is exactly as relevant as a short one, and
+  penalising it lets a short article that matches an issue word win.
+  b = 0 is best.
+- k1 only matters through b. With tf = 1 the term weight is
+  (k1 + 1) / (1 + k1 x norm), which is 1 for every k1 when norm = 1 (b = 0),
+  and a steeper length penalty the larger k1 is otherwise.
+- The usual defaults (k1 = 1.2, b = 0.75) assume real prose, where long
+  documents do tend to be less focused. They are a starting point to tune
+  per corpus, not a constant.
+
 ### The dense model's own knobs
 
 `sweep_dense` rebuilds the LSA model for each dimension and vocabulary
@@ -400,6 +428,10 @@ pointwise training leans on that offset, pairwise training ignores it.
   grades are consistent, graded training needs the pairwise objective, and
   the top-result boost keeps the top result and the result set while lifting
   graded nDCG above 0.95 on code queries.
+- BM25 tuning: the filler range varies lengths and leaves the default corpus
+  unchanged, sweeps restore k1 and b, parameters don't matter for uniform
+  short articles, and length normalisation hurts when length is only
+  padding.
 - Explanations follow the reranked order, contributions add up to the
   score and equal value x weight, the code is what separates the right
   article on a code query, and the text format lists every result.
@@ -423,7 +455,7 @@ src/hybridsearch/
   search.py    HybridSearcher: every method over one corpus
   metrics.py   nDCG (binary and graded), recall, MRR
   evaluate.py  per-method, per-query-kind scores
-  sweep.py     sweeps over fusion settings and the dense model's dimension and min_df
+  sweep.py     sweeps over fusion settings, BM25's k1 and b, and the dense model's dimension and min_df
   data.py      synthetic help-desk benchmark
 examples/benchmark.py, sweep.py, explain.py, ann.py
 ```
