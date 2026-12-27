@@ -74,11 +74,21 @@ def _code(rng: random.Random, used: set[str]) -> str:
             return c
 
 
+def _filler(rng: random.Random, n: int) -> list[str]:
+    return rng.sample(FILLER, n) if n <= len(FILLER) else rng.choices(FILLER, k=n)
+
+
 def _issue_words(rng: random.Random, issue: int) -> list[str]:
     return [rng.choice(slot) for slot in ISSUES[issue]]
 
 
-def build(per_pair: int = 4, queries_per_kind: int = 100, seed: int = 0) -> Corpus:
+def build(per_pair: int = 4, queries_per_kind: int = 100, seed: int = 0,
+          filler: tuple[int, int] = (6, 6)) -> Corpus:
+    """``filler`` is the (min, max) number of generic words per article; widen it for varied lengths.
+
+    Fillers are drawn with replacement once the range passes the filler
+    vocabulary, so long articles repeat words, as long real ones do.
+    """
     rng = random.Random(seed)
     used: set[str] = set()
     docs, labels = [], []
@@ -87,7 +97,7 @@ def build(per_pair: int = 4, queries_per_kind: int = 100, seed: int = 0) -> Corp
             for _ in range(per_pair):
                 code = _code(rng, used)
                 words = ([rng.choice(PRODUCTS[p]), code] + _issue_words(rng, i) + rng.sample(CONTEXT[p], 2)
-                         + rng.sample(FILLER, 6))
+                         + _filler(rng, filler[0] if filler[0] == filler[1] else rng.randint(*filler)))
                 rng.shuffle(words)
                 docs.append(" ".join(words))
                 labels.append((p, i, code))
