@@ -14,21 +14,33 @@ class LoRALinear(Module):
 
     ``A`` starts random and ``B`` starts at zero, so the wrapped layer computes
     exactly what the base layer did until training moves ``B``.
+
+    ``scaling`` is how the update is scaled: ``"standard"`` uses alpha / r, as
+    in the LoRA paper, and ``"rslora"`` uses alpha / sqrt(r) (rank-stabilised
+    LoRA), which keeps the update's size from shrinking as the rank grows.
     """
 
-    def __init__(self, base: Linear, rank: int, alpha: float, rng: np.random.Generator):
+    SCALINGS = ("standard", "rslora")
+
+    def __init__(self, base: Linear, rank: int, alpha: float, rng: np.random.Generator,
+                 scaling: str = "standard"):
         if rank < 1:
             raise ValueError("rank must be at least 1")
+        if scaling not in self.SCALINGS:
+            raise ValueError(f"scaling must be one of {self.SCALINGS}")
         self.base = base
         base.freeze()
-        self.rank, self.alpha = rank, alpha
-        self.scale = alpha / rank
+        self.rank, self.alpha, self.scaling = rank, alpha, scaling
         self.A = param(rng.normal(0, 1 / np.sqrt(base.d_in), (base.d_in, rank)))
         self.B = param(np.zeros((rank, base.d_out)))
         self.merged = False
 
     d_in = property(lambda self: self.base.d_in)
     d_out = property(lambda self: self.base.d_out)
+
+    @property
+    def scale(self) -> float:
+        return self.alpha / (self.rank if self.scaling == "standard" else np.sqrt(self.rank))
 
     def delta(self) -> np.ndarray:
         """The dense weight update this adapter represents."""
@@ -52,7 +64,7 @@ class LoRALinear(Module):
 
 
 def apply_lora(model: Module, rank: int = 4, alpha: float | None = None,
-               targets: tuple[str, ...] = ("q", "v"), seed: int = 0) -> list[str]:
+               targets: tuple[str, ...] = ("q", "v"), seed: int = 0, scaling: str = "standard") -> list[str]:
     """Freeze ``model`` and wrap every :class:`Linear` attribute named in ``targets``.
 
     Returns the dotted names of the wrapped layers. ``alpha`` defaults to ``rank``
@@ -64,7 +76,8 @@ def apply_lora(model: Module, rank: int = 4, alpha: float | None = None,
     for path, module in list(model.modules()):
         for name, value in list(vars(module).items()):
             if name in targets and isinstance(value, Linear):
-                setattr(module, name, LoRALinear(value, rank, rank if alpha is None else alpha, rng))
+                setattr(module, name, LoRALinear(value, rank, rank if alpha is None else alpha, rng,
+                                                       scaling))
                 wrapped.append(f"{path}.{name}" if path else name)
     if not wrapped:
         raise ValueError(f"no Linear layers named {targets}")
@@ -91,6 +104,7 @@ def save_adapters(model: Module, path: str | Path) -> None:
     for name, m in adapters(model).items():
         arrays[f"{name}.A"], arrays[f"{name}.B"] = m.A.data, m.B.data
         arrays[f"{name}.alpha"] = np.array(m.alpha)
+        arrays[f"{name}.scaling"] = np.array(m.scaling)
     np.savez(path, **arrays)
 
 
@@ -102,4 +116,5 @@ def load_adapters(model: Module, path: str | Path) -> None:
             raise ValueError("unmerge before loading adapters")
         m.A.data, m.B.data = data[f"{name}.A"].copy(), data[f"{name}.B"].copy()
         m.alpha = float(data[f"{name}.alpha"])
-        m.scale = m.alpha / m.rank
+        if f"{name}.scaling" in data:
+            m.scaling = str(data[f"{name}.scaling"])
