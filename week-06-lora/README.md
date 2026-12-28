@@ -28,6 +28,7 @@ gradient is checked against finite differences in the tests.
   service-status sentences to adapt to ("the cache is slow after deploy.").
 - `train.py`: Adam training loop, evaluation and greedy/temperature sampling.
 - `sweep.py`: `lora_sweep` over scaling rule, rank and learning rate, and `best_lr`.
+- `analysis.py`: spectra, effective rank and subspace overlap of weight updates.
 
 ## Results
 
@@ -86,13 +87,40 @@ alpha = 4 and adapts all linear layers at several ranks and learning rates
   high learning rate (2.86 at lr 0.03).
 - At rank 1 both rules are the same.
 
+### What do the updates look like?
+
+LoRA rests on the claim that fine-tuning changes weights along only a few
+directions. `python examples/spectrum.py` fine-tunes one copy fully and
+another with rank-8 rsLoRA on every linear layer, then takes the SVD of
+each layer's weight change (the 48 x 48 attention matrices; first block,
+second block):
+
+| | effective rank (of 48) | energy in top 8 directions | overlap with LoRA's 8 directions (chance 0.17) |
+|---|--:|--:|--:|
+| attention, block 1 | 25-27 | 0.76-0.82 | 0.31-0.38 |
+| attention, block 2 | 22-23 | 0.86-0.91 | 0.38-0.40 |
+| MLP down, blocks 1 / 2 | 34 / 32 | 0.68 / 0.74 | 0.39 / 0.50 |
+
+- The full update is spread over many directions by the entropy measure,
+  but most of its size sits in a few: 8 of 48 directions hold 76-91% of
+  each attention matrix's change. That is the room LoRA works in.
+- The later block's updates are more concentrated than the earlier one's.
+- LoRA lands about twice as close to the full update's main directions as
+  chance would (the MLP up-projection, with 192 outputs, is four times
+  chance at 0.15-0.19 against 0.04), so it finds a related but not the same
+  solution.
+- `analysis.py` has `singular_values`, `energy_in_top`, `effective_rank`,
+  `weight_deltas` (by base-model layer name, so merged LoRA and full
+  fine-tunes line up) and `subspace_overlap`.
+
 ## Run it
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                     # 34 tests, a few seconds
+pytest -q                     # 38 tests, a few seconds
 python examples/finetune.py   # the results table, about 30 seconds
 python examples/sweep.py      # rank x learning rate x scaling, about a minute
+python examples/spectrum.py   # SVD of full and LoRA updates, about 20 seconds
 ```
 
 ## Tests
@@ -109,6 +137,9 @@ python examples/sweep.py      # rank x learning rate x scaling, about a minute
 - rsLoRA's scale is alpha / sqrt(r), matches standard scaling at rank 1,
   survives save and load, and lets a higher rank help more at a fixed
   learning rate.
+- Rank measures are right on known matrices, an adapter's delta equals the
+  merged weight change and has at most its rank, and a full fine-tune's
+  update is concentrated and overlaps LoRA's above chance.
 - The model is causal, and pretraining learns the base vocabulary.
 
 See [ROADMAP.md](ROADMAP.md) for what comes next.
