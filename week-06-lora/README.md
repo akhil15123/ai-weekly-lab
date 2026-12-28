@@ -19,7 +19,7 @@ gradient is checked against finite differences in the tests.
   lookup and cross-entropy.
 - `nn.py`: `Linear`, `LayerNorm`, a pre-norm transformer `Block` with causal
   multi-head attention, and `GPT`.
-- `lora.py`: `LoRALinear`, `apply_lora(model, rank, alpha, targets)`,
+- `lora.py`: `LoRALinear`, `apply_lora(model, rank, alpha, targets, scaling)`,
   `merge` / `unmerge` (fold the update into `W` for zero-overhead inference,
   and take it back out), and `save_adapters` / `load_adapters`, which store
   only the adapter weights.
@@ -27,6 +27,7 @@ gradient is checked against finite differences in the tests.
   sentences to pretrain on ("the fox chases the goat in the barn.") and
   service-status sentences to adapt to ("the cache is slow after deploy.").
 - `train.py`: Adam training loop, evaluation and greedy/temperature sampling.
+- `sweep.py`: `lora_sweep` over scaling rule, rank and learning rate, and `best_lr`.
 
 ## Results
 
@@ -58,12 +59,40 @@ better):
   `the database is down at noon. the cache is healthy at noon.` at the
   base model's speed.
 
+### Does the learning rate transfer across ranks?
+
+The paper scales the update by alpha / r so that, in its words, changing r
+should not need a new learning rate. `python examples/sweep.py` holds
+alpha = 4 and adapts all linear layers at several ranks and learning rates
+(target loss after 150 steps):
+
+| scaling | rank | lr 0.003 | lr 0.01 | lr 0.03 | best lr |
+|---|--:|--:|--:|--:|--:|
+| alpha / r | 1 | 1.74 | 1.50 | 1.68 | 0.01 |
+| alpha / r | 4 | 1.16 | 0.61 | 0.68 | 0.01 |
+| alpha / r | 16 | 1.04 | 0.48 | **0.42** | 0.03 |
+| alpha / r | 32 | 1.06 | 0.46 | **0.42** | 0.03 |
+| alpha / sqrt(r) | 4 | 0.89 | 0.55 | 1.04 | 0.01 |
+| alpha / sqrt(r) | 16 | 0.51 | **0.40** | 2.86 | 0.01 |
+| alpha / sqrt(r) | 32 | 0.43 | **0.39** | 1.90 | 0.01 |
+
+- With alpha / r the best learning rate drifts upward with rank, and rank 32
+  is no better than rank 16: dividing by r shrinks the update faster than
+  the extra directions add to it, so a high rank only pays off if the
+  learning rate is raised to compensate.
+- Rank-stabilised scaling (`scaling="rslora"`, alpha / sqrt(r)) keeps the
+  best learning rate at 0.01 for every rank, and higher ranks keep
+  helping. The catch is that large updates make high ranks unstable at a
+  high learning rate (2.86 at lr 0.03).
+- At rank 1 both rules are the same.
+
 ## Run it
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                     # 28 tests, about a second
-python examples/finetune.py   # the table above, about 30 seconds
+pytest -q                     # 34 tests, a few seconds
+python examples/finetune.py   # the results table, about 30 seconds
+python examples/sweep.py      # rank x learning rate x scaling, about a minute
 ```
 
 ## Tests
@@ -77,6 +106,9 @@ python examples/finetune.py   # the table above, about 30 seconds
 - Saved adapters load into a fresh copy of the base model and reproduce its
   outputs; the adapter file is a fraction of the model's size.
 - LoRA forgets the base domain less than full fine-tuning.
+- rsLoRA's scale is alpha / sqrt(r), matches standard scaling at rank 1,
+  survives save and load, and lets a higher rank help more at a fixed
+  learning rate.
 - The model is causal, and pretraining learns the base vocabulary.
 
 See [ROADMAP.md](ROADMAP.md) for what comes next.
