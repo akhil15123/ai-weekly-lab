@@ -1,13 +1,15 @@
 import numpy as np
 
 from lora import GPT, generate, train
-from lora.data import CharTokenizer, base_text, batches, target_text
+from lora.data import CharTokenizer, base_text, batches, recipe_text, target_text
 
 
 def test_tokenizer_round_trips_both_domains():
     tok = CharTokenizer(base_text(50) + target_text(50))
     s = target_text(3, seed=9) + " " + base_text(3, seed=9)
     assert tok.decode(tok.encode(s)) == s
+    r = recipe_text(200, seed=9)          # the second target needs no new characters
+    assert tok.decode(tok.encode(r)) == r
 
 
 def test_batches_are_shifted_by_one():

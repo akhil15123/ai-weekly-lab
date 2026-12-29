@@ -1,7 +1,7 @@
-"""Two small synthetic text domains: a base to pretrain on and a target to adapt to.
+"""Small synthetic text domains: a base to pretrain on and targets to adapt to.
 
-Both use the same characters, so one tokenizer covers them, but the target
-domain's words and sentence shapes are new to the base model.
+All use the same characters, so one tokenizer covers them, but the target
+domains' words and sentence shapes are new to the base model.
 """
 from __future__ import annotations
 
@@ -17,6 +17,10 @@ TARGET_SERVICES = ["api", "cache", "queue", "worker", "database", "gateway"]
 TARGET_STATES = ["is down", "is slow", "recovered", "restarted", "is healthy"]
 TARGET_TIMES = ["at noon", "at night", "this morning", "after deploy", "since monday"]
 
+RECIPE_STEPS = ["stir", "add", "chop", "boil", "season", "taste"]
+RECIPE_FOODS = ["the onions", "the rice", "the soup", "the pasta", "the beans"]
+RECIPE_HOW = ["slowly", "for ten minutes", "with salt", "until soft", "over low heat"]
+
 
 def base_text(n: int, seed: int = 0) -> str:
     rng = random.Random(seed)
@@ -30,6 +34,13 @@ def base_text(n: int, seed: int = 0) -> str:
 def target_text(n: int, seed: int = 0) -> str:
     rng = random.Random(seed)
     return " ".join(f"the {rng.choice(TARGET_SERVICES)} {rng.choice(TARGET_STATES)} {rng.choice(TARGET_TIMES)}."
+                    for _ in range(n))
+
+
+def recipe_text(n: int, seed: int = 0) -> str:
+    """A second target domain, for switching and mixing adapters."""
+    rng = random.Random(seed)
+    return " ".join(f"{rng.choice(RECIPE_STEPS)} {rng.choice(RECIPE_FOODS)} {rng.choice(RECIPE_HOW)}."
                     for _ in range(n))
 
 
