@@ -23,12 +23,14 @@ gradient is checked against finite differences in the tests.
   `merge` / `unmerge` (fold the update into `W` for zero-overhead inference,
   and take it back out), and `save_adapters` / `load_adapters`, which store
   only the adapter weights.
-- `data.py`: two synthetic text domains that share an alphabet: farm
-  sentences to pretrain on ("the fox chases the goat in the barn.") and
-  service-status sentences to adapt to ("the cache is slow after deploy.").
+- `data.py`: synthetic text domains that share an alphabet: farm sentences
+  to pretrain on ("the fox chases the goat in the barn."), and
+  service-status ("the cache is slow after deploy.") and recipe sentences
+  to adapt to.
 - `train.py`: Adam training loop, evaluation and greedy/temperature sampling.
 - `sweep.py`: `lora_sweep` over scaling rule, rank and learning rate, and `best_lr`.
 - `analysis.py`: spectra, effective rank and subspace overlap of weight updates.
+- `bank.py`: `AdapterBank` (`add`, `use`, `off`, `mix`) and `reset_adapters`.
 
 ## Results
 
@@ -87,6 +89,33 @@ alpha = 4 and adapts all linear layers at several ranks and learning rates
   high learning rate (2.86 at lr 0.03).
 - At rank 1 both rules are the same.
 
+### Several adapters on one base model
+
+`AdapterBank` keeps named snapshots of a model's adapters (54 KiB each,
+against 474 KiB for the base) and switches between them in place, so one
+frozen base serves several domains. `python examples/adapters.py` trains a
+status adapter and a recipe adapter ("stir the soup over low heat.") on the
+same base and evaluates each setting on all three domains:
+
+| active adapter | farm | status | recipe |
+|---|--:|--:|--:|
+| none (base) | **0.33** | 5.74 | 5.50 |
+| status | 2.84 | **0.57** | 3.96 |
+| recipe | 2.87 | 4.46 | **0.54** |
+| 0.5 status + 0.5 recipe | 1.74 | 2.38 | 2.35 |
+| 1 status + 1 recipe | 4.03 | 3.55 | 3.64 |
+
+- Switching is exact and cheap: each adapter is as good as if it had been
+  trained alone, and `off()` gives back the base model's outputs.
+- `mix` adds the updates exactly, by stacking the adapters along the rank
+  axis (two rank-4 adapters become one rank-8 adapter with scale 1).
+- But adding two independently trained adapters does not give a model that
+  knows both domains: at weight 1 the updates interfere and every domain is
+  worse than with the matching adapter alone. Halving the weights mostly
+  splits the difference. Picking the adapter per request is the reliable
+  way to serve several domains; merging adapters into one needs more than a
+  plain sum.
+
 ### What do the updates look like?
 
 LoRA rests on the claim that fine-tuning changes weights along only a few
@@ -117,10 +146,11 @@ second block):
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                     # 38 tests, a few seconds
+pytest -q                     # 45 tests, a few seconds
 python examples/finetune.py   # the results table, about 30 seconds
 python examples/sweep.py      # rank x learning rate x scaling, about a minute
 python examples/spectrum.py   # SVD of full and LoRA updates, about 20 seconds
+python examples/adapters.py   # two adapters on one base, about 15 seconds
 ```
 
 ## Tests
@@ -140,6 +170,9 @@ python examples/spectrum.py   # SVD of full and LoRA updates, about 20 seconds
 - Rank measures are right on known matrices, an adapter's delta equals the
   merged weight change and has at most its rank, and a full fine-tune's
   update is concentrated and overlaps LoRA's above chance.
+- Adapters switch back exactly, `off()` is the base model, `mix` is the
+  weighted sum of updates, switching is refused while merged, and each
+  adapter beats the other on its own domain.
 - The model is causal, and pretraining learns the base vocabulary.
 
 See [ROADMAP.md](ROADMAP.md) for what comes next.

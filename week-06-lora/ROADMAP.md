@@ -6,7 +6,7 @@
 - [x] Full fine-tune vs LoRA comparison across ranks and target layers
 - [x] Rank and alpha sweep: does the alpha/r scaling make the learning rate transferable across ranks?
 - [x] Inspect learned updates: singular values of B A vs the full fine-tune's weight change
-- [ ] Multiple adapters on one base model, switched or mixed per request
+- [x] Multiple adapters on one base model, switched or mixed per request
 - [ ] QLoRA-style: quantize the frozen base weights to int8/4-bit and train adapters on top
 - [ ] DoRA: split the update into magnitude and direction and compare
 - [ ] Gradient checkpointing or per-layer memory accounting to show where the memory saving comes from
