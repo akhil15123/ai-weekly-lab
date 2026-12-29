@@ -7,8 +7,11 @@
 - [x] Rank and alpha sweep: does the alpha/r scaling make the learning rate transferable across ranks?
 - [x] Inspect learned updates: singular values of B A vs the full fine-tune's weight change
 - [x] Multiple adapters on one base model, switched or mixed per request
-- [ ] QLoRA-style: quantize the frozen base weights to int8/4-bit and train adapters on top
+- [x] QLoRA-style: quantize the frozen base weights to int8/4-bit and train adapters on top
 - [ ] DoRA: split the update into magnitude and direction and compare
 - [ ] Gradient checkpointing or per-layer memory accounting to show where the memory saving comes from
 - [ ] LoRA dropout and weight decay on adapters, and their effect on forgetting
 - [ ] Optional PyTorch backend that matches the numpy results, to run on a real small model
+- [ ] Merge adapters smarter than a plain sum (TIES-style sign agreement, or training a router over adapters)
+- [ ] Per-row adapters in one batch (different adapter per request without switching)
+- [ ] Double quantization of the group scales, as in QLoRA

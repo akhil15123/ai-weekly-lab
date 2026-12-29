@@ -31,6 +31,7 @@ gradient is checked against finite differences in the tests.
 - `sweep.py`: `lora_sweep` over scaling rule, rank and learning rate, and `best_lr`.
 - `analysis.py`: spectra, effective rank and subspace overlap of weight updates.
 - `bank.py`: `AdapterBank` (`add`, `use`, `off`, `mix`) and `reset_adapters`.
+- `quant.py`: group-wise `int2`..`int8` and NF4 quantization and `quantize_base`.
 
 ## Results
 
@@ -116,6 +117,38 @@ same base and evaluates each setting on all three domains:
   way to serve several domains; merging adapters into one needs more than a
   plain sum.
 
+### Adapters on a quantized base (QLoRA-style)
+
+`quant.py` stores the frozen linear weights in a few bits per value, in
+groups that each carry their own absmax scale, and the model runs on the
+dequantized values while adapters train in full precision. Besides evenly
+spaced `int2`..`int8` levels there is `nf4`, the 4-bit NormalFloat code from
+the QLoRA paper, whose 16 levels are quantiles of a normal distribution.
+`python examples/qlora.py` (sizes count 4 or 8 bits per weight plus a
+16-bit scale per group):
+
+| base weights | KiB | relative error | base loss | target loss after LoRA |
+|---|--:|--:|--:|--:|
+| fp16 | 110.4 | 0 | 0.33 | 0.61 |
+| int8, group 64 | 57.0 | 0.006 | 0.33 | 0.61 |
+| int4, group 64 | 29.4 | 0.109 | 0.33 | 0.61 |
+| nf4, group 64 | 29.4 | 0.092 | 0.34 | 0.60 |
+| nf4, group 16 | 34.5 | 0.081 | 0.32 | 0.59 |
+| int3, group 64 | 22.4 | 0.253 | 0.37 | 0.54 |
+| int2, group 64 | 15.5 | 0.718 | 1.49 | 0.57 |
+
+- At 4 bits the base model is as good as in 16 bits, at about a quarter of
+  the size, and adapters train on it just as well. That is the QLoRA result
+  in miniature.
+- NF4 has less rounding error than plain int4 at the same size, because
+  trained weights are roughly normal and NF4 puts more levels near zero.
+  Smaller groups cut error further, at the cost of more scales to store.
+- Below 4 bits the base itself degrades (int2 breaks it), but the adapter
+  still reaches a low target loss, a little lower even: it has the room to
+  correct the damage on the target domain. The base domain does not get
+  that repair, so the quantized model is only good where its adapter was
+  trained.
+
 ### What do the updates look like?
 
 LoRA rests on the claim that fine-tuning changes weights along only a few
@@ -146,11 +179,12 @@ second block):
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                     # 45 tests, a few seconds
+pytest -q                     # 56 tests, a few seconds
 python examples/finetune.py   # the results table, about 30 seconds
 python examples/sweep.py      # rank x learning rate x scaling, about a minute
 python examples/spectrum.py   # SVD of full and LoRA updates, about 20 seconds
 python examples/adapters.py   # two adapters on one base, about 15 seconds
+python examples/qlora.py      # adapters on int8/int4/NF4 base weights, about 30 seconds
 ```
 
 ## Tests
@@ -173,6 +207,9 @@ python examples/adapters.py   # two adapters on one base, about 15 seconds
 - Adapters switch back exactly, `off()` is the base model, `mix` is the
   weighted sum of updates, switching is refused while merged, and each
   adapter beats the other on its own domain.
+- NF4 levels match the paper's table, quantization round-trips exact levels,
+  error grows as bits shrink, NF4 beats int4 on normal weights, only base
+  linear weights are quantized, and adapters still train on a 4-bit base.
 - The model is causal, and pretraining learns the base vocabulary.
 
 See [ROADMAP.md](ROADMAP.md) for what comes next.
