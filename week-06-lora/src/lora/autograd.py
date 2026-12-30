@@ -173,3 +173,10 @@ def cross_entropy(logits: Tensor, targets: np.ndarray) -> Tensor:
         return ((g * p / len(t)).reshape(logits.shape),)
 
     return Tensor._make(loss, (logits,), back)
+
+
+def normalize_columns(v: Tensor, eps: float = 1e-12) -> Tensor:
+    """``v`` with every column scaled to unit length (the direction part of DoRA)."""
+    n = np.sqrt((v.data ** 2).sum(axis=0, keepdims=True)) + eps
+    u = v.data / n
+    return Tensor._make(u, (v,), lambda g: ((g - u * (g * u).sum(axis=0, keepdims=True)) / n,))

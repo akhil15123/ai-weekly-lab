@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from lora.autograd import Tensor, cross_entropy, embedding, gelu, layer_norm, softmax
+from lora.autograd import Tensor, cross_entropy, embedding, gelu, layer_norm, normalize_columns, softmax
 
 
 def numeric_grad(f, x, eps=1e-6):
@@ -43,6 +43,7 @@ def check(build, *shapes, seed=0):
     (lambda a: gelu(a), [(3, 4)]),
     (lambda a: softmax(a), [(2, 5)]),
     (lambda a, w, b: layer_norm(a, w, b), [(2, 3, 6), (6,), (6,)]),
+    (lambda a: normalize_columns(a), [(5, 3)]),
 ])
 def test_gradients_match_finite_differences(build, shapes):
     check(build, *shapes)
@@ -76,3 +77,8 @@ def test_shared_input_gradients_add_up():
 def test_constants_build_no_graph():
     out = Tensor(np.ones(3)) * 2 + 1
     assert out._parents == () and out._backward is None
+
+
+def test_normalized_columns_have_unit_length():
+    u = normalize_columns(Tensor(np.random.default_rng(3).normal(size=(6, 4)))).data
+    np.testing.assert_allclose(np.linalg.norm(u, axis=0), 1.0)
