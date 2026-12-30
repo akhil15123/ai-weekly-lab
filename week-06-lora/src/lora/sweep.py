@@ -39,3 +39,19 @@ def best_lr(rows: list[dict]) -> dict[tuple[str, int], float]:
         if key not in best or r["loss"] < best[key]["loss"]:
             best[key] = r
     return {k: v["lr"] for k, v in best.items()}
+
+
+def regularization_sweep(state: dict[str, np.ndarray], cfg: Config, ids: np.ndarray, target_windows,
+                         base_windows, dropouts, weight_decays, rank: int = 8, lr: float = 1e-2,
+                         targets=("q", "k", "v", "o", "up", "down"), steps: int = 150) -> list[dict]:
+    """Target fit and base-domain forgetting for each (adapter dropout, weight decay)."""
+    rows = []
+    for p in dropouts:
+        for wd in weight_decays:
+            model = GPT(cfg)
+            model.load_state_dict(state)
+            apply_lora(model, rank, targets=targets, dropout=p)
+            train(model, ids, steps, lr=lr, weight_decay=wd)
+            rows.append({"dropout": p, "weight_decay": wd, "target": evaluate(model, target_windows),
+                         "base": evaluate(model, base_windows)})
+    return rows
