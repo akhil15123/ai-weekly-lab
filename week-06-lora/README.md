@@ -19,7 +19,7 @@ gradient is checked against finite differences in the tests.
   lookup and cross-entropy.
 - `nn.py`: `Linear`, `LayerNorm`, a pre-norm transformer `Block` with causal
   multi-head attention, and `GPT`.
-- `lora.py`: `LoRALinear`, `apply_lora(model, rank, alpha, targets, scaling)`,
+- `lora.py`: `LoRALinear`, `DoRALinear`, `apply_lora(model, rank, alpha, targets, scaling, method)`,
   `merge` / `unmerge` (fold the update into `W` for zero-overhead inference,
   and take it back out), and `save_adapters` / `load_adapters`, which store
   only the adapter weights.
@@ -50,6 +50,9 @@ better):
 | LoRA r=1 on all linears | 1,728 | 2.8% | 1.55 | 2.08 |
 | LoRA r=4 on all linears | 6,912 | 11.4% | 0.61 | 2.76 |
 | LoRA r=8 on all linears | 13,824 | 22.8% | 0.45 | 3.01 |
+| DoRA r=1 on all linears | 2,592 | 4.3% | 1.30 | 2.02 |
+| DoRA r=4 on all linears | 7,776 | 12.8% | 0.60 | 2.81 |
+| DoRA r=8 on all linears | 14,688 | 24.2% | 0.45 | 3.06 |
 
 - Where the adapters go matters more than their rank. Attention-only
   adapters (the original paper's q and v) struggle here, because the new
@@ -59,6 +62,12 @@ better):
 - Rank trades fit for forgetting. Every LoRA setting forgets the base domain
   less than full fine-tuning, and the smaller the update, the less it
   forgets.
+- DoRA (`method="dora"`) splits each adapted weight into a per-unit
+  magnitude and a unit-length direction, W' = m (W + s A B) / ||W + s A B||,
+  and trains `m` too. It helps most at rank 1 (1.55 to 1.30) and makes no
+  difference from rank 4 up. Its extra magnitudes are not free, though:
+  plain LoRA at rank 2 (3,456 parameters) reaches 1.07, so here spending the
+  same budget on rank is the better buy.
 - After `merge`, the adapted model samples
   `the database is down at noon. the cache is healthy at noon.` at the
   base model's speed.
@@ -179,7 +188,7 @@ second block):
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                     # 56 tests, a few seconds
+pytest -q                     # 67 tests, a few seconds
 python examples/finetune.py   # the results table, about 30 seconds
 python examples/sweep.py      # rank x learning rate x scaling, about a minute
 python examples/spectrum.py   # SVD of full and LoRA updates, about 20 seconds
@@ -190,7 +199,8 @@ python examples/qlora.py      # adapters on int8/int4/NF4 base weights, about 30
 ## Tests
 
 - Gradients of every op (broadcasting, batched matmul, reshape, GELU,
-  softmax, layer norm, cross-entropy) match finite differences.
+  softmax, layer norm, column normalisation, cross-entropy) match finite
+  differences.
 - Freshly applied adapters leave outputs bit-for-bit unchanged.
 - Training changes only adapter weights and lowers the target loss.
 - Merged and unmerged models give the same outputs, merging twice is a
@@ -210,6 +220,9 @@ python examples/qlora.py      # adapters on int8/int4/NF4 base weights, about 30
 - NF4 levels match the paper's table, quantization round-trips exact levels,
   error grows as bits shrink, NF4 beats int4 on normal weights, only base
   linear weights are quantized, and adapters still train on a 4-bit base.
+- DoRA starts as the base, has one magnitude per output unit, its columns
+  have the learned magnitudes, it merges, unmerges and saves exactly, and it
+  beats LoRA at rank 1.
 - The model is causal, and pretraining learns the base vocabulary.
 
 See [ROADMAP.md](ROADMAP.md) for what comes next.

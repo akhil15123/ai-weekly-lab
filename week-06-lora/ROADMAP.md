@@ -8,7 +8,7 @@
 - [x] Inspect learned updates: singular values of B A vs the full fine-tune's weight change
 - [x] Multiple adapters on one base model, switched or mixed per request
 - [x] QLoRA-style: quantize the frozen base weights to int8/4-bit and train adapters on top
-- [ ] DoRA: split the update into magnitude and direction and compare
+- [x] DoRA: split the update into magnitude and direction and compare
 - [ ] Gradient checkpointing or per-layer memory accounting to show where the memory saving comes from
 - [ ] LoRA dropout and weight decay on adapters, and their effect on forgetting
 - [ ] Optional PyTorch backend that matches the numpy results, to run on a real small model
