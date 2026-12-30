@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .lora import LoRALinear, adapters
+from .lora import DoRALinear, LoRALinear, adapters
 from .nn import Module
 
 
@@ -51,6 +51,8 @@ class AdapterBank:
         self.layers = adapters(model)
         if not self.layers:
             raise ValueError("model has no adapters; call apply_lora first")
+        if any(isinstance(m, DoRALinear) for m in self.layers.values()):
+            raise ValueError("the bank mixes plain LoRA adapters only; DoRA updates do not add up")
         self.saved: dict[str, dict[str, _Saved]] = {}
         self.active: dict[str, float] | None = None
 

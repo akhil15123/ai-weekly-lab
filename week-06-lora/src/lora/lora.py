@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .autograd import Tensor
+from .autograd import Tensor, normalize_columns
 from .nn import Linear, Module, param
 
 
@@ -63,21 +63,70 @@ class LoRALinear(Module):
             self.merged = False
 
 
+class DoRALinear(LoRALinear):
+    """Weight-decomposed low-rank adaptation (DoRA).
+
+    The adapted weight is split into a per-output-unit magnitude and a
+    direction: W' = m * (W + s A B) / ||W + s A B||, with column norms. ``m``
+    starts at the base weight's column norms and is trained alongside A and B,
+    so the layer can change how strongly a unit fires separately from where it
+    points. Adds ``d_out`` parameters per layer over plain LoRA.
+    """
+
+    def __init__(self, base: Linear, rank: int, alpha: float, rng: np.random.Generator,
+                 scaling: str = "standard"):
+        super().__init__(base, rank, alpha, rng, scaling)
+        self.magnitude = param(np.linalg.norm(base.weight.data, axis=0))
+        self._original: np.ndarray | None = None
+
+    def _weight(self) -> Tensor:
+        direction = normalize_columns(Tensor(self.base.weight.data) + self.A @ self.B * self.scale)
+        return direction * self.magnitude
+
+    def delta(self) -> np.ndarray:
+        w0 = self.base.weight.data if self._original is None else self._original
+        v = w0 + self.A.data @ self.B.data * self.scale
+        return self.magnitude.data * v / np.linalg.norm(v, axis=0) - w0
+
+    def __call__(self, x: Tensor) -> Tensor:
+        if self.merged:
+            return self.base(x)
+        return x @ self._weight() + self.base.bias
+
+    def merge(self) -> None:
+        if not self.merged:
+            new = self.base.weight.data + self.delta()
+            self._original = self.base.weight.data
+            self.base.weight.data = new
+            self.merged = True
+
+    def unmerge(self) -> None:
+        if self.merged:
+            self.base.weight.data, self._original = self._original, None
+            self.merged = False
+
+
+METHODS = {"lora": LoRALinear, "dora": DoRALinear}
+
+
 def apply_lora(model: Module, rank: int = 4, alpha: float | None = None,
-               targets: tuple[str, ...] = ("q", "v"), seed: int = 0, scaling: str = "standard") -> list[str]:
+               targets: tuple[str, ...] = ("q", "v"), seed: int = 0, scaling: str = "standard",
+               method: str = "lora") -> list[str]:
     """Freeze ``model`` and wrap every :class:`Linear` attribute named in ``targets``.
 
     Returns the dotted names of the wrapped layers. ``alpha`` defaults to ``rank``
-    (scale 1).
+    (scale 1). ``method`` is ``"lora"`` or ``"dora"``.
     """
+    if method not in METHODS:
+        raise ValueError(f"method must be one of {list(METHODS)}")
+    cls = METHODS[method]
     rng = np.random.default_rng(seed)
     model.freeze()
     wrapped = []
     for path, module in list(model.modules()):
         for name, value in list(vars(module).items()):
             if name in targets and isinstance(value, Linear):
-                setattr(module, name, LoRALinear(value, rank, rank if alpha is None else alpha, rng,
-                                                       scaling))
+                setattr(module, name, cls(value, rank, rank if alpha is None else alpha, rng, scaling))
                 wrapped.append(f"{path}.{name}" if path else name)
     if not wrapped:
         raise ValueError(f"no Linear layers named {targets}")
@@ -105,6 +154,8 @@ def save_adapters(model: Module, path: str | Path) -> None:
         arrays[f"{name}.A"], arrays[f"{name}.B"] = m.A.data, m.B.data
         arrays[f"{name}.alpha"] = np.array(m.alpha)
         arrays[f"{name}.scaling"] = np.array(m.scaling)
+        if isinstance(m, DoRALinear):
+            arrays[f"{name}.magnitude"] = m.magnitude.data
     np.savez(path, **arrays)
 
 
@@ -118,3 +169,7 @@ def load_adapters(model: Module, path: str | Path) -> None:
         m.alpha = float(data[f"{name}.alpha"])
         if f"{name}.scaling" in data:
             m.scaling = str(data[f"{name}.scaling"])
+        if isinstance(m, DoRALinear) != (f"{name}.magnitude" in data):
+            raise ValueError(f"{name}: saved and target adapters are not the same method")
+        if isinstance(m, DoRALinear):
+            m.magnitude.data = data[f"{name}.magnitude"].copy()
