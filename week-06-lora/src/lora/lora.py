@@ -23,7 +23,9 @@ class LoRALinear(Module):
     SCALINGS = ("standard", "rslora")
 
     def __init__(self, base: Linear, rank: int, alpha: float, rng: np.random.Generator,
-                 scaling: str = "standard"):
+                 scaling: str = "standard", dropout: float = 0.0):
+        if not 0 <= dropout < 1:
+            raise ValueError("dropout must be in [0, 1)")
         if rank < 1:
             raise ValueError("rank must be at least 1")
         if scaling not in self.SCALINGS:
@@ -34,6 +36,8 @@ class LoRALinear(Module):
         self.A = param(rng.normal(0, 1 / np.sqrt(base.d_in), (base.d_in, rank)))
         self.B = param(np.zeros((rank, base.d_out)))
         self.merged = False
+        self.dropout, self.training = dropout, False
+        self._rng = np.random.default_rng(rng.integers(2 ** 32)) if dropout else None
 
     d_in = property(lambda self: self.base.d_in)
     d_out = property(lambda self: self.base.d_out)
@@ -50,7 +54,14 @@ class LoRALinear(Module):
         out = self.base(x)
         if self.merged:
             return out
-        return out + (x @ self.A) @ self.B * self.scale
+        return out + (self._drop(x) @ self.A) @ self.B * self.scale
+
+    def _drop(self, x: Tensor) -> Tensor:
+        """LoRA dropout: drop inputs to the adapter path only, while training."""
+        if not (self.training and self.dropout):
+            return x
+        keep = self._rng.random(x.shape) >= self.dropout
+        return x * (keep / (1 - self.dropout))
 
     def merge(self) -> None:
         if not self.merged:
@@ -74,7 +85,9 @@ class DoRALinear(LoRALinear):
     """
 
     def __init__(self, base: Linear, rank: int, alpha: float, rng: np.random.Generator,
-                 scaling: str = "standard"):
+                 scaling: str = "standard", dropout: float = 0.0):
+        if dropout:
+            raise ValueError("DoRA here does not support dropout")
         super().__init__(base, rank, alpha, rng, scaling)
         self.magnitude = param(np.linalg.norm(base.weight.data, axis=0))
         self._original: np.ndarray | None = None
@@ -111,11 +124,12 @@ METHODS = {"lora": LoRALinear, "dora": DoRALinear}
 
 def apply_lora(model: Module, rank: int = 4, alpha: float | None = None,
                targets: tuple[str, ...] = ("q", "v"), seed: int = 0, scaling: str = "standard",
-               method: str = "lora") -> list[str]:
+               method: str = "lora", dropout: float = 0.0) -> list[str]:
     """Freeze ``model`` and wrap every :class:`Linear` attribute named in ``targets``.
 
     Returns the dotted names of the wrapped layers. ``alpha`` defaults to ``rank``
-    (scale 1). ``method`` is ``"lora"`` or ``"dora"``.
+    (scale 1). ``method`` is ``"lora"`` or ``"dora"``. ``dropout`` drops inputs
+    to the adapter path during training.
     """
     if method not in METHODS:
         raise ValueError(f"method must be one of {list(METHODS)}")
@@ -126,11 +140,18 @@ def apply_lora(model: Module, rank: int = 4, alpha: float | None = None,
     for path, module in list(model.modules()):
         for name, value in list(vars(module).items()):
             if name in targets and isinstance(value, Linear):
-                setattr(module, name, cls(value, rank, rank if alpha is None else alpha, rng, scaling))
+                setattr(module, name, cls(value, rank, rank if alpha is None else alpha, rng, scaling,
+                                           dropout))
                 wrapped.append(f"{path}.{name}" if path else name)
     if not wrapped:
         raise ValueError(f"no Linear layers named {targets}")
     return wrapped
+
+
+def set_training(model: Module, training: bool) -> None:
+    """Turn adapter dropout on (training) or off (evaluation)."""
+    for m in adapters(model).values():
+        m.training = training
 
 
 def adapters(model: Module) -> dict[str, LoRALinear]:

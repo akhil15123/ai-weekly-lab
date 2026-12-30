@@ -3,6 +3,7 @@ from __future__ import annotations
 import numpy as np
 
 from .data import batches
+from .lora import set_training
 from .nn import GPT
 from .optim import Adam
 
@@ -16,13 +17,17 @@ def train(model: GPT, ids: np.ndarray, steps: int, lr: float = 3e-3, batch: int 
     opt = Adam(params, lr=lr, weight_decay=weight_decay)
     data = batches(ids, model.cfg.context, batch, np.random.default_rng(seed))
     losses = []
-    for _ in range(steps):
-        x, y = next(data)
-        opt.zero_grad()
-        loss = model.loss(x, y)
-        loss.backward()
-        opt.step()
-        losses.append(float(loss.data))
+    set_training(model, True)
+    try:
+        for _ in range(steps):
+            x, y = next(data)
+            opt.zero_grad()
+            loss = model.loss(x, y)
+            loss.backward()
+            opt.step()
+            losses.append(float(loss.data))
+    finally:
+        set_training(model, False)
     return losses
 
 
