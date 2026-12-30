@@ -28,7 +28,8 @@ gradient is checked against finite differences in the tests.
   service-status ("the cache is slow after deploy.") and recipe sentences
   to adapt to.
 - `train.py`: Adam training loop, evaluation and greedy/temperature sampling.
-- `sweep.py`: `lora_sweep` over scaling rule, rank and learning rate, and `best_lr`.
+- `sweep.py`: `lora_sweep` over scaling rule, rank and learning rate, `best_lr`, and
+  `regularization_sweep` over adapter dropout and weight decay.
 - `analysis.py`: spectra, effective rank and subspace overlap of weight updates.
 - `bank.py`: `AdapterBank` (`add`, `use`, `off`, `mix`) and `reset_adapters`.
 - `quant.py`: group-wise `int2`..`int8` and NF4 quantization and `quantize_base`.
@@ -98,6 +99,30 @@ alpha = 4 and adapts all linear layers at several ranks and learning rates
   helping. The catch is that large updates make high ranks unstable at a
   high learning rate (2.86 at lr 0.03).
 - At rank 1 both rules are the same.
+
+### Dropout and weight decay on adapters
+
+`apply_lora(..., dropout=p)` drops inputs to the adapter path while
+training (the base path always sees the full input), and `train(...,
+weight_decay=wd)` pulls adapter weights toward zero. `python
+examples/regularize.py` (rank 8, all linears; target loss / base loss):
+
+| dropout | wd 0 | wd 0.001 | wd 0.01 | wd 0.03 |
+|--:|--:|--:|--:|--:|
+| 0 | 0.45 / 3.01 | 0.45 / 3.02 | 0.57 / 2.79 | 0.89 / 2.90 |
+| 0.1 | 0.51 / 2.97 | 0.52 / 2.82 | 0.67 / 2.68 | 1.00 / 2.62 |
+| 0.3 | 0.66 / 2.86 | 0.65 / 2.77 | 0.81 / 2.56 | 1.15 / 2.31 |
+
+- Both knobs trade target fit for less forgetting; neither buys both. The
+  target data here is plentiful and comes from the same generator as the
+  evaluation, so there is no overfitting for dropout to fix, which is its
+  usual job.
+- As a forgetting control they beat lowering the rank: rank 8 with dropout
+  0.3 and weight decay 0.01 reaches 0.81 / 2.56, while plain rank 2 forgets
+  as much (2.51) for a worse fit (1.07).
+- Weight decay of 0.001 changes almost nothing; with Adam the decay is
+  added to the gradient before normalising, so its effect jumps quickly
+  between 0.001 and 0.03.
 
 ### Several adapters on one base model
 
@@ -188,12 +213,13 @@ second block):
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                     # 67 tests, a few seconds
+pytest -q                     # 72 tests, a few seconds
 python examples/finetune.py   # the results table, about 30 seconds
 python examples/sweep.py      # rank x learning rate x scaling, about a minute
 python examples/spectrum.py   # SVD of full and LoRA updates, about 20 seconds
 python examples/adapters.py   # two adapters on one base, about 15 seconds
 python examples/qlora.py      # adapters on int8/int4/NF4 base weights, about 30 seconds
+python examples/regularize.py # dropout x weight decay vs forgetting, about a minute
 ```
 
 ## Tests
@@ -223,6 +249,9 @@ python examples/qlora.py      # adapters on int8/int4/NF4 base weights, about 30
 - DoRA starts as the base, has one magnitude per output unit, its columns
   have the learned magnitudes, it merges, unmerges and saves exactly, and it
   beats LoRA at rank 1.
+- Adapter dropout acts only while training, keeps the expected input, is
+  switched off after `train`, and changes nothing at p = 0; strong
+  regularisation forgets less and fits less.
 - The model is causal, and pretraining learns the base vocabulary.
 
 See [ROADMAP.md](ROADMAP.md) for what comes next.
