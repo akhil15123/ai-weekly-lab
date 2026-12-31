@@ -29,6 +29,36 @@ def nf4_levels() -> np.ndarray:
 
 
 @dataclass
+class QuantizedScales:
+    """Group scales stored as 8-bit offsets from their mean (QLoRA's double quantization)."""
+    codes: np.ndarray        # int8 per scale, padded to whole blocks
+    absmax: np.ndarray       # one per block of ``block`` scales
+    mean: float
+    block: int
+    n: int                   # number of real scales
+
+    def dequantize(self) -> np.ndarray:
+        vals = self.codes.astype(np.float64).reshape(-1, self.block) / 127 * self.absmax[:, None]
+        return vals.reshape(-1)[: self.n] + self.mean
+
+    @property
+    def nbytes(self) -> float:
+        """8 bits per scale, a 16-bit absmax per block and one 32-bit mean."""
+        return self.n + self.absmax.size * 2 + 4
+
+
+def quantize_scales(scales: np.ndarray, block: int = 256) -> QuantizedScales:
+    mean = float(scales.mean())
+    centred = scales - mean
+    pad = (-len(centred)) % block
+    blocks = np.concatenate([centred, np.zeros(pad)]).reshape(-1, block)
+    absmax = np.abs(blocks).max(axis=1)
+    absmax[absmax == 0] = 1.0
+    codes = np.round(blocks / absmax[:, None] * 127).astype(np.int8).reshape(-1)
+    return QuantizedScales(codes, absmax, mean, block, len(scales))
+
+
+@dataclass
 class Quantized:
     codes: np.ndarray        # uint8 level index per weight
     scales: np.ndarray       # one absmax per group
@@ -36,15 +66,24 @@ class Quantized:
     shape: tuple[int, ...]
     bits: int
     group: int
+    scale_codes: QuantizedScales | None = None
+
+    def group_scales(self) -> np.ndarray:
+        return self.scales if self.scale_codes is None else self.scale_codes.dequantize()
 
     def dequantize(self) -> np.ndarray:
-        vals = self.levels[self.codes] * self.scales[:, None]
+        vals = self.levels[self.codes] * self.group_scales()[:, None]
         return vals.reshape(-1)[: int(np.prod(self.shape))].reshape(self.shape)
 
     @property
     def nbytes(self) -> float:
-        """Storage at ``bits`` per weight plus a 16-bit scale per group."""
-        return self.codes.size * self.bits / 8 + self.scales.size * 2
+        """Storage at ``bits`` per weight plus a 16-bit scale per group (or the double-quantized scales)."""
+        scales = self.scales.size * 2 if self.scale_codes is None else self.scale_codes.nbytes
+        return self.codes.size * self.bits / 8 + scales
+
+    @property
+    def bits_per_weight(self) -> float:
+        return self.nbytes * 8 / int(np.prod(self.shape))
 
 
 def int_levels(bits: int) -> np.ndarray:
@@ -52,7 +91,13 @@ def int_levels(bits: int) -> np.ndarray:
     return np.arange(-n, n + 1) / n
 
 
-def quantize(w: np.ndarray, fmt: str = "int8", group: int = 32) -> Quantized:
+def quantize(w: np.ndarray, fmt: str = "int8", group: int = 32, double: bool = False,
+             scale_block: int = 256) -> Quantized:
+    """Group-wise quantization; ``double`` also quantizes the group scales to 8 bits.
+
+    With double quantization the weight codes are chosen against the scales
+    as they will be decoded, so rounding error in a scale is partly absorbed.
+    """
     if fmt == "nf4":
         levels, bits = nf4_levels(), 4
     elif fmt.startswith("int") and fmt[3:].isdigit() and 2 <= int(fmt[3:]) <= 8:
@@ -65,12 +110,14 @@ def quantize(w: np.ndarray, fmt: str = "int8", group: int = 32) -> Quantized:
     blocks = np.concatenate([flat, np.zeros(pad)]).reshape(-1, group)
     scales = np.abs(blocks).max(axis=1)
     scales[scales == 0] = 1.0
-    normed = blocks / scales[:, None]
+    scale_codes = quantize_scales(scales, scale_block) if double else None
+    used = scales if scale_codes is None else scale_codes.dequantize()
+    normed = blocks / used[:, None]
     codes = np.abs(normed[..., None] - levels).argmin(-1).astype(np.uint8)
-    return Quantized(codes, scales, levels, w.shape, bits, group)
+    return Quantized(codes, scales, levels, w.shape, bits, group, scale_codes)
 
 
-def quantize_base(model: Module, fmt: str = "nf4", group: int = 32) -> dict[str, Quantized]:
+def quantize_base(model: Module, fmt: str = "nf4", group: int = 32, double: bool = False) -> dict[str, Quantized]:
     """Quantize every linear layer's weight in place (embeddings, norms and biases stay full precision).
 
     Adapter matrices are not touched, so call this before or after
@@ -79,7 +126,7 @@ def quantize_base(model: Module, fmt: str = "nf4", group: int = 32) -> dict[str,
     out = {}
     for path, m in model.modules():
         if isinstance(m, Linear) and not isinstance(m, LoRALinear):
-            q = quantize(m.weight.data, fmt, group)
+            q = quantize(m.weight.data, fmt, group, double)
             m.weight.data = q.dequantize()
             out[path.replace(".base", "")] = q
     return out
