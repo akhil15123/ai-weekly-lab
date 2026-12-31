@@ -84,3 +84,41 @@ def test_cannot_switch_while_merged(bank):
 def test_an_adapter_is_a_small_fraction_of_the_model(setup, bank):
     base_bytes = sum(v.nbytes for v in setup["state"].values())
     assert bank.nbytes("status") < 0.15 * base_bytes
+
+
+def test_routed_batch_matches_switching_per_row(bank, ids):
+    names = ["status", None, "recipe"]
+    bank.route(names)
+    routed = bank.model(ids).data
+    bank.unroute()
+    for i, name in enumerate(names):
+        bank.use(name) if name else bank.off()
+        np.testing.assert_allclose(routed[i], bank.model(ids[i:i + 1]).data[0], atol=1e-12)
+
+
+def test_unroute_restores_the_active_adapter(bank, ids):
+    bank.use("recipe")
+    before = bank.model(ids).data
+    bank.route(["status"] * len(ids))
+    assert not np.allclose(bank.model(ids).data, before)
+    bank.unroute()
+    np.testing.assert_array_equal(bank.model(ids).data, before)
+    assert bank.routed is None
+
+
+def test_route_rejects_unknown_names_and_merged_models(bank):
+    with pytest.raises(KeyError):
+        bank.route(["status", "legal"])
+    merge(bank.model)
+    with pytest.raises(ValueError):
+        bank.route(["status"])
+    unmerge(bank.model)
+
+
+def test_routing_everything_to_the_base_is_the_base(setup, bank, ids):
+    bank.use("status")
+    bank.route([None] * len(ids))
+    base = type(bank.model)(setup["cfg"])
+    base.load_state_dict(setup["state"])
+    np.testing.assert_allclose(bank.model(ids).data, base(ids).data, atol=1e-12)
+    bank.unroute()
