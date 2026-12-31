@@ -68,3 +68,35 @@ def test_adapters_train_on_a_4_bit_base(setup, pretrained):
     apply_lora(pretrained, rank=4, targets=("q", "v", "up", "down"))
     train(pretrained, setup["target"], 60, lr=1e-2)
     assert evaluate(pretrained, setup["target_eval"]) < before - 1.0
+
+
+def test_scale_quantization_is_close_and_handles_partial_blocks():
+    from lora.quant import quantize_scales
+    scales = np.abs(np.random.default_rng(4).normal(1.0, 0.2, 300))
+    q = quantize_scales(scales, block=256)
+    assert q.codes.dtype == np.int8 and q.absmax.size == 2
+    assert np.abs(q.dequantize() - scales).max() < np.abs(scales - scales.mean()).max() / 127
+    assert q.nbytes == 300 + 2 * 2 + 4
+
+
+def test_double_quantization_saves_bits_at_almost_no_cost():
+    w = np.random.default_rng(5).normal(size=(128, 192))
+    single, double = quantize(w, "nf4", 64), quantize(w, "nf4", 64, double=True)
+    assert single.bits_per_weight == pytest.approx(4.25)
+    assert double.bits_per_weight < 4.14
+    e1, e2 = (np.linalg.norm(q.dequantize() - w) / np.linalg.norm(w) for q in (single, double))
+    assert e2 < e1 * 1.01
+
+
+def test_double_quantization_buys_smaller_groups_for_the_same_size():
+    w = np.random.default_rng(6).normal(size=(128, 192))
+    plain32, double16 = quantize(w, "nf4", 32), quantize(w, "nf4", 16, double=True)
+    assert double16.bits_per_weight <= plain32.bits_per_weight + 0.02
+    assert np.linalg.norm(double16.dequantize() - w) < np.linalg.norm(plain32.dequantize() - w)
+
+
+def test_quantize_base_with_double_quantization(pretrained, setup):
+    qs = quantize_base(pretrained, "nf4", 32, double=True)
+    assert all(q.scale_codes is not None for q in qs.values())
+    np.testing.assert_allclose(pretrained.head.weight.data, qs["head"].dequantize())
+    assert evaluate(pretrained, setup["base_eval"]) < 1.0
