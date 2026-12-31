@@ -14,4 +14,4 @@
 - [ ] Optional PyTorch backend that matches the numpy results, to run on a real small model
 - [ ] Merge adapters smarter than a plain sum (TIES-style sign agreement, or training a router over adapters)
 - [ ] Per-row adapters in one batch (different adapter per request without switching)
-- [ ] Double quantization of the group scales, as in QLoRA
+- [x] Double quantization of the group scales, as in QLoRA

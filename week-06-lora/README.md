@@ -32,7 +32,8 @@ gradient is checked against finite differences in the tests.
   `regularization_sweep` over adapter dropout and weight decay.
 - `analysis.py`: spectra, effective rank and subspace overlap of weight updates.
 - `bank.py`: `AdapterBank` (`add`, `use`, `off`, `mix`) and `reset_adapters`.
-- `quant.py`: group-wise `int2`..`int8` and NF4 quantization and `quantize_base`.
+- `quant.py`: group-wise `int2`..`int8` and NF4 quantization, double
+  quantization of the scales, and `quantize_base`.
 
 ## Results
 
@@ -161,15 +162,18 @@ the QLoRA paper, whose 16 levels are quantiles of a normal distribution.
 `python examples/qlora.py` (sizes count 4 or 8 bits per weight plus a
 16-bit scale per group):
 
-| base weights | KiB | relative error | base loss | target loss after LoRA |
-|---|--:|--:|--:|--:|
-| fp16 | 110.4 | 0 | 0.33 | 0.61 |
-| int8, group 64 | 57.0 | 0.006 | 0.33 | 0.61 |
-| int4, group 64 | 29.4 | 0.109 | 0.33 | 0.61 |
-| nf4, group 64 | 29.4 | 0.092 | 0.34 | 0.60 |
-| nf4, group 16 | 34.5 | 0.081 | 0.32 | 0.59 |
-| int3, group 64 | 22.4 | 0.253 | 0.37 | 0.54 |
-| int2, group 64 | 15.5 | 0.718 | 1.49 | 0.57 |
+| base weights | bits per weight | KiB | relative error | base loss | target loss after LoRA |
+|---|--:|--:|--:|--:|--:|
+| fp16 | 16.00 | 110.4 | 0 | 0.33 | 0.61 |
+| int8, group 64 | 8.25 | 57.0 | 0.006 | 0.33 | 0.61 |
+| int4, group 64 | 4.25 | 29.4 | 0.109 | 0.33 | 0.61 |
+| nf4, group 64 | 4.25 | 29.4 | 0.092 | 0.34 | 0.60 |
+| nf4, group 64, double | 4.14 | 28.6 | 0.092 | 0.34 | 0.62 |
+| nf4, group 32 | 4.50 | 31.1 | 0.087 | 0.33 | 0.59 |
+| nf4, group 16, double | 4.51 | 31.2 | 0.081 | 0.32 | 0.59 |
+| nf4, group 16 | 5.00 | 34.5 | 0.081 | 0.32 | 0.59 |
+| int3, group 64 | 3.25 | 22.4 | 0.253 | 0.37 | 0.54 |
+| int2, group 64 | 2.25 | 15.5 | 0.718 | 1.49 | 0.57 |
 
 - At 4 bits the base model is as good as in 16 bits, at about a quarter of
   the size, and adapters train on it just as well. That is the QLoRA result
@@ -177,6 +181,12 @@ the QLoRA paper, whose 16 levels are quantiles of a normal distribution.
 - NF4 has less rounding error than plain int4 at the same size, because
   trained weights are roughly normal and NF4 puts more levels near zero.
   Smaller groups cut error further, at the cost of more scales to store.
+- Double quantization (`double=True`) stores the group scales themselves in
+  8 bits, as offsets from their mean with one 16-bit absmax per 256 scales.
+  It changes the error by nothing measurable and cuts the scale overhead in
+  half, which is what pays for smaller groups: NF4 with groups of 16 and
+  double quantization costs the same 4.5 bits per weight as plain groups
+  of 32, with less error (0.081 against 0.087).
 - Below 4 bits the base itself degrades (int2 breaks it), but the adapter
   still reaches a low target loss, a little lower even: it has the room to
   correct the damage on the target domain. The base domain does not get
@@ -213,7 +223,7 @@ second block):
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                     # 72 tests, a few seconds
+pytest -q                     # 76 tests, a few seconds
 python examples/finetune.py   # the results table, about 30 seconds
 python examples/sweep.py      # rank x learning rate x scaling, about a minute
 python examples/spectrum.py   # SVD of full and LoRA updates, about 20 seconds
@@ -246,6 +256,8 @@ python examples/regularize.py # dropout x weight decay vs forgetting, about a mi
 - NF4 levels match the paper's table, quantization round-trips exact levels,
   error grows as bits shrink, NF4 beats int4 on normal weights, only base
   linear weights are quantized, and adapters still train on a 4-bit base.
+  Double quantization stays close to the true scales, saves bits at no
+  measurable cost, and buys smaller groups for the same size.
 - DoRA starts as the base, has one magnitude per output unit, its columns
   have the learned magnitudes, it merges, unmerges and saves exactly, and it
   beats LoRA at rank 1.
