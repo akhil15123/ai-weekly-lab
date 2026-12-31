@@ -31,7 +31,7 @@ gradient is checked against finite differences in the tests.
 - `sweep.py`: `lora_sweep` over scaling rule, rank and learning rate, `best_lr`, and
   `regularization_sweep` over adapter dropout and weight decay.
 - `analysis.py`: spectra, effective rank and subspace overlap of weight updates.
-- `bank.py`: `AdapterBank` (`add`, `use`, `off`, `mix`) and `reset_adapters`.
+- `bank.py`: `AdapterBank` (`add`, `use`, `off`, `mix`, `route`) and `reset_adapters`.
 - `quant.py`: group-wise `int2`..`int8` and NF4 quantization, double
   quantization of the scales, and `quantize_base`.
 
@@ -151,6 +151,12 @@ same base and evaluates each setting on all three domains:
   splits the difference. Picking the adapter per request is the reliable
   way to serve several domains; merging adapters into one needs more than a
   plain sum.
+- `route(names)` serves a batch where every row asks for a different
+  adapter (or `None` for the base) in a single forward pass: the base
+  layers run once on the whole batch and each adapter adds its update to
+  its own rows only, the way multi-adapter servers batch requests. The
+  routed outputs equal switching adapters row by row, and the adapters
+  script decodes status, recipe and farm text side by side in one batch.
 
 ### Adapters on a quantized base (QLoRA-style)
 
@@ -223,7 +229,7 @@ second block):
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                     # 76 tests, a few seconds
+pytest -q                     # 80 tests, a few seconds
 python examples/finetune.py   # the results table, about 30 seconds
 python examples/sweep.py      # rank x learning rate x scaling, about a minute
 python examples/spectrum.py   # SVD of full and LoRA updates, about 20 seconds
@@ -252,7 +258,9 @@ python examples/regularize.py # dropout x weight decay vs forgetting, about a mi
   update is concentrated and overlaps LoRA's above chance.
 - Adapters switch back exactly, `off()` is the base model, `mix` is the
   weighted sum of updates, switching is refused while merged, and each
-  adapter beats the other on its own domain.
+  adapter beats the other on its own domain. A routed batch matches
+  switching per row, unroute restores the active adapter, and routing to
+  None is the base model.
 - NF4 levels match the paper's table, quantization round-trips exact levels,
   error grows as bits shrink, NF4 beats int4 on normal weights, only base
   linear weights are quantized, and adapters still train on a 4-bit base.
