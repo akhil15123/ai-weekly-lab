@@ -37,6 +37,7 @@ class LoRALinear(Module):
         self.B = param(np.zeros((rank, base.d_out)))
         self.merged = False
         self.dropout, self.training = dropout, False
+        self.routes: list[tuple[np.ndarray, np.ndarray, np.ndarray]] | None = None
         self._rng = np.random.default_rng(rng.integers(2 ** 32)) if dropout else None
 
     d_in = property(lambda self: self.base.d_in)
@@ -54,7 +55,17 @@ class LoRALinear(Module):
         out = self.base(x)
         if self.merged:
             return out
+        if self.routes is not None:
+            return out + self._routed(x)
         return out + (self._drop(x) @ self.A) @ self.B * self.scale
+
+    def _routed(self, x: Tensor) -> Tensor:
+        """Per-row adapters: rows ``rows`` of the batch get the update ``sA @ B``."""
+        delta = np.zeros(x.shape[:-1] + (self.d_out,))
+        for rows, sA, B in self.routes:
+            if len(rows):
+                delta[rows] = (x.data[rows] @ sA) @ B
+        return Tensor(delta)
 
     def _drop(self, x: Tensor) -> Tensor:
         """LoRA dropout: drop inputs to the adapter path only, while training."""

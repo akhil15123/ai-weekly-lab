@@ -55,6 +55,7 @@ class AdapterBank:
             raise ValueError("the bank mixes plain LoRA adapters only; DoRA updates do not add up")
         self.saved: dict[str, dict[str, _Saved]] = {}
         self.active: dict[str, float] | None = None
+        self.routed: list[str | None] | None = None
 
     def names(self) -> list[str]:
         return list(self.saved)
@@ -94,6 +95,30 @@ class AdapterBank:
             B = np.concatenate([p.B for p in parts], axis=0)
             _set(m, A, B, float(A.shape[1]), "standard")           # scale 1: already in A
         self.active = dict(weights)
+
+    def route(self, names: list[str | None]) -> None:
+        """Give row i of the next batches adapter ``names[i]`` (None for the base model).
+
+        The base layers run once for the whole batch and each adapter's small
+        update is added to its own rows, so requests for different adapters
+        share one forward pass. Inference only: no gradients flow to routed
+        adapters. Call :meth:`unroute` to go back to the active adapter.
+        """
+        self._check()
+        names = list(names)
+        unknown = {n for n in names if n is not None} - set(self.saved)
+        if unknown:
+            raise KeyError(f"unknown adapters: {sorted(unknown)}")
+        groups = {n: np.array([i for i, m in enumerate(names) if m == n], dtype=int)
+                  for n in dict.fromkeys(names) if n is not None}
+        for path, m in self.layers.items():
+            m.routes = [(rows, self.saved[n][path].scaled_A(), self.saved[n][path].B) for n, rows in groups.items()]
+        self.routed = names
+
+    def unroute(self) -> None:
+        for m in self.layers.values():
+            m.routes = None
+        self.routed = None
 
     def nbytes(self, name: str) -> int:
         return sum(s.A.nbytes + s.B.nbytes for s in self.saved[name].values())
