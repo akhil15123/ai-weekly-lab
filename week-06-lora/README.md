@@ -31,7 +31,8 @@ gradient is checked against finite differences in the tests.
 - `sweep.py`: `lora_sweep` over scaling rule, rank and learning rate, `best_lr`, and
   `regularization_sweep` over adapter dropout and weight decay.
 - `analysis.py`: spectra, effective rank and subspace overlap of weight updates.
-- `bank.py`: `AdapterBank` (`add`, `use`, `off`, `mix`, `route`) and `reset_adapters`.
+- `bank.py`: `AdapterBank` (`add`, `use`, `off`, `mix`, `route`, `pick`) and `reset_adapters`.
+- `merging.py`: averaged and TIES merges of task adapters, applied to the base weights.
 - `quant.py`: group-wise `int2`..`int8` and NF4 quantization, double
   quantization of the scales, and `quantize_base`.
 
@@ -100,6 +101,34 @@ alpha = 4 and adapts all linear layers at several ranks and learning rates
   helping. The catch is that large updates make high ranks unstable at a
   high learning rate (2.86 at lr 0.03).
 - At rank 1 both rules are the same.
+
+### Merging adapters vs routing to them
+
+Can the two adapters become one model? `merging.py` turns each adapter
+into its dense update and combines them, with a plain average or with TIES
+(trim each update to its largest entries, elect a sign per entry, average
+only the entries that agree). `python examples/merge.py`, target loss on
+each domain:
+
+| one model for both | status | recipe |
+|---|--:|--:|
+| average | 2.38 | 2.35 |
+| sum | 3.55 | 3.64 |
+| TIES, density 0.2 | 3.17 | 2.85 |
+| TIES, density 1.0 | 2.97 | 2.78 |
+| route each prompt to one adapter | **0.57** | **0.54** |
+
+- TIES does not rescue the merge here; it is worse than the average. It
+  was designed for large models fine-tuned from one shared checkpoint,
+  where task updates are sparse and mostly compatible. These two adapters
+  were trained separately on a tiny model, start from different random A
+  matrices, and both rewrite the same few units, so no sign election makes
+  them agree.
+- Routing needs nothing trained: `bank.pick(prompt)` scores the prompt's
+  own characters under each adapter and serves it with the best fit. It
+  picked the right adapter for all 128 evaluation windows from their first
+  16 characters (87 of 100 status prompts with only 4), and keeps each
+  domain at its single-adapter quality.
 
 ### Dropout and weight decay on adapters
 
@@ -229,13 +258,14 @@ second block):
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                     # 80 tests, a few seconds
+pytest -q                     # 87 tests, a few seconds
 python examples/finetune.py   # the results table, about 30 seconds
 python examples/sweep.py      # rank x learning rate x scaling, about a minute
 python examples/spectrum.py   # SVD of full and LoRA updates, about 20 seconds
 python examples/adapters.py   # two adapters on one base, about 15 seconds
 python examples/qlora.py      # adapters on int8/int4/NF4 base weights, about 30 seconds
 python examples/regularize.py # dropout x weight decay vs forgetting, about a minute
+python examples/merge.py      # merging adapters vs routing prompts, about 20 seconds
 ```
 
 ## Tests
@@ -261,6 +291,9 @@ python examples/regularize.py # dropout x weight decay vs forgetting, about a mi
   adapter beats the other on its own domain. A routed batch matches
   switching per row, unroute restores the active adapter, and routing to
   None is the base model.
+- TIES trims, elects signs and averages agreeing entries as specified, an
+  applied average equals mixing at half weight and restores the weights,
+  the prompt router picks the right adapter, and routing beats every merge.
 - NF4 levels match the paper's table, quantization round-trips exact levels,
   error grows as bits shrink, NF4 beats int4 on normal weights, only base
   linear weights are quantized, and adapters still train on a 4-bit base.

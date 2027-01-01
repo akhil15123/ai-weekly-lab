@@ -12,6 +12,6 @@
 - [ ] Gradient checkpointing or per-layer memory accounting to show where the memory saving comes from
 - [x] LoRA dropout and weight decay on adapters, and their effect on forgetting
 - [ ] Optional PyTorch backend that matches the numpy results, to run on a real small model
-- [ ] Merge adapters smarter than a plain sum (TIES-style sign agreement, or training a router over adapters)
+- [x] Merge adapters smarter than a plain sum (TIES-style sign agreement, or training a router over adapters)
 - [x] Per-row adapters in one batch (different adapter per request without switching)
 - [x] Double quantization of the group scales, as in QLoRA
