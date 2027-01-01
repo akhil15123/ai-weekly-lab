@@ -33,6 +33,7 @@ gradient is checked against finite differences in the tests.
 - `analysis.py`: spectra, effective rank and subspace overlap of weight updates.
 - `bank.py`: `AdapterBank` (`add`, `use`, `off`, `mix`, `route`, `pick`) and `reset_adapters`.
 - `merging.py`: averaged and TIES merges of task adapters, applied to the base weights.
+- `memory.py`: measured training memory by weights, gradients, optimizer state and activations.
 - `quant.py`: group-wise `int2`..`int8` and NF4 quantization, double
   quantization of the scales, and `quantize_base`.
 
@@ -187,6 +188,40 @@ same base and evaluates each setting on all three domains:
   routed outputs equal switching adapters row by row, and the adapters
   script decodes status, recipe and farm text side by side in one batch.
 
+### Where the memory saving comes from
+
+`memory.py` measures one training step: weights, gradients and Adam's two
+moments for the trainable parameters, and the activations the autograd
+graph keeps for the backward pass (counted from the graph itself, at
+float32). `python examples/memory.py` uses a larger 4-layer, 128-dim model
+(0.8M parameters), in KiB:
+
+| one 32-character sequence | frozen weights | trainable | gradients | Adam state | activations | total |
+|---|--:|--:|--:|--:|--:|--:|
+| full fine-tune | 0 | 3,141 | 3,141 | 6,282 | 2,631 | 15,195 |
+| LoRA r=8, q,v | 3,141 | 64 | 64 | 128 | 2,815 | 6,212 |
+| LoRA r=8, all linears | 3,141 | 288 | 288 | 576 | 4,223 | 8,516 |
+
+| batch | full | LoRA q,v | LoRA all | saving (q,v) |
+|--:|--:|--:|--:|--:|
+| 1 | 15,195 | 6,212 | 8,516 | 59% |
+| 4 | 23,038 | 14,655 | 21,183 | 36% |
+| 16 | 54,412 | 48,429 | 71,853 | 11% |
+
+- The whole saving is in what scales with the trainable parameters: full
+  fine-tuning with Adam holds four copies of every weight (weight,
+  gradient, two moments), LoRA one frozen copy plus four of a tiny adapter.
+- Activations do not shrink at all. The backward pass still has to go
+  through every frozen layer to reach the adapters below it, so it keeps the
+  same inputs, and each adapter adds its own intermediates. With adapters
+  on all six linears, activations grow by 60%, and from a batch of 8 that
+  costs more than full fine-tuning saves.
+- So LoRA pays off when weights dominate memory: big models and short
+  batches, which is where it is used. Once activations dominate, the tools
+  are gradient checkpointing and smaller batches, not a lower rank. This is
+  also why QLoRA quantizes the frozen copy: after LoRA it is the largest
+  remaining item.
+
 ### Adapters on a quantized base (QLoRA-style)
 
 `quant.py` stores the frozen linear weights in a few bits per value, in
@@ -258,7 +293,7 @@ second block):
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                     # 87 tests, a few seconds
+pytest -q                     # 92 tests, a few seconds
 python examples/finetune.py   # the results table, about 30 seconds
 python examples/sweep.py      # rank x learning rate x scaling, about a minute
 python examples/spectrum.py   # SVD of full and LoRA updates, about 20 seconds
@@ -266,6 +301,7 @@ python examples/adapters.py   # two adapters on one base, about 15 seconds
 python examples/qlora.py      # adapters on int8/int4/NF4 base weights, about 30 seconds
 python examples/regularize.py # dropout x weight decay vs forgetting, about a minute
 python examples/merge.py      # merging adapters vs routing prompts, about 20 seconds
+python examples/memory.py     # where training memory goes, a few seconds
 ```
 
 ## Tests
@@ -294,6 +330,10 @@ python examples/merge.py      # merging adapters vs routing prompts, about 20 se
 - TIES trims, elects signs and averages agreeing entries as specified, an
   applied average equals mixing at half weight and restores the weights,
   the prompt router picks the right adapter, and routing beats every merge.
+- Memory accounting counts each saved intermediate once, a frozen model
+  keeps no graph, parameter memory follows the trainable count, activations
+  grow with the batch and barely change with LoRA, and LoRA's saving shrinks
+  as the batch grows.
 - NF4 levels match the paper's table, quantization round-trips exact levels,
   error grows as bits shrink, NF4 beats int4 on normal weights, only base
   linear weights are quantized, and adapters still train on a 4-bit base.
