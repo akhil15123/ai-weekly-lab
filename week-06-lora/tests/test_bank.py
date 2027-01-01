@@ -2,23 +2,6 @@ import numpy as np
 import pytest
 
 from lora import AdapterBank, apply_lora, evaluate, merge, reset_adapters, train, unmerge
-from lora.data import eval_windows, recipe_text
-
-TARGETS = ("q", "v", "up", "down")
-
-
-@pytest.fixture
-def bank(setup, pretrained):
-    tok = setup["tok"]
-    apply_lora(pretrained, rank=2, targets=TARGETS)
-    bank = AdapterBank(pretrained)
-    train(pretrained, setup["target"], 40, lr=1e-2)
-    bank.add("status")
-    reset_adapters(pretrained, seed=1)
-    train(pretrained, tok.encode(recipe_text(300, seed=2)), 40, lr=1e-2)
-    bank.add("recipe")
-    bank.recipe_eval = eval_windows(tok.encode(recipe_text(100, seed=3)), setup["cfg"].context)
-    return bank
 
 
 def test_bank_needs_adapters(pretrained):
