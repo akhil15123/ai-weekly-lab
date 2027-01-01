@@ -120,5 +120,24 @@ class AdapterBank:
             m.routes = None
         self.routed = None
 
+    def pick(self, prompt: np.ndarray, candidates: list[str] | None = None) -> str:
+        """The adapter under which ``prompt`` is most likely (lowest next-char loss).
+
+        A router with nothing to train: each adapter scores the request's own
+        text, and the best-fitting one serves it.
+        """
+        self._check()
+        prompt = np.asarray(prompt)[-self.model.cfg.context - 1:]
+        if len(prompt) < 2:
+            raise ValueError("need at least two tokens to score a prompt")
+        previous = self.active
+        scores = {}
+        for name in candidates or self.names():
+            self.use(name)
+            scores[name] = float(self.model.loss(prompt[None, :-1], prompt[None, 1:]).data)
+        if previous:
+            self.mix(previous)
+        return min(scores, key=scores.get)
+
     def nbytes(self, name: str) -> int:
         return sum(s.A.nbytes + s.B.nbytes for s in self.saved[name].values())
