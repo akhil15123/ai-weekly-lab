@@ -16,5 +16,5 @@
 - [x] Per-row adapters in one batch (different adapter per request without switching)
 - [x] Double quantization of the group scales, as in QLoRA
 - [x] Gradient checkpointing: recompute block activations in the backward pass and measure the trade
-- [ ] Learned router over adapters (a small classifier on the prompt) vs the likelihood router
+- [x] Learned router over adapters (a small classifier on the prompt) vs the likelihood router
 - [ ] Long-context check: does LoRA on position-sensitive layers adapt to longer contexts than pretraining?

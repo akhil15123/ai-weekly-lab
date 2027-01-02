@@ -33,6 +33,7 @@ gradient is checked against finite differences in the tests.
 - `analysis.py`: spectra, effective rank and subspace overlap of weight updates.
 - `bank.py`: `AdapterBank` (`add`, `use`, `off`, `mix`, `route`, `pick`) and `reset_adapters`.
 - `merging.py`: averaged and TIES merges of task adapters, applied to the base weights.
+- `router.py`: `PromptRouter`, a learned bigram classifier that picks an adapter.
 - `memory.py`: measured training memory by weights, gradients, optimizer state and activations.
 - `autograd.checkpoint`: gradient checkpointing, used per block when `GPT.checkpointing` is on.
 - `quant.py`: group-wise `int2`..`int8` and NF4 quantization, double
@@ -131,6 +132,25 @@ each domain:
   picked the right adapter for all 128 evaluation windows from their first
   16 characters (87 of 100 status prompts with only 4), and keeps each
   domain at its single-adapter quality.
+- That router runs the model once per adapter. `PromptRouter` instead
+  learns a softmax regression on the prompt's character unigrams and
+  bigrams (trained in a second on the adapters' own training text) and
+  routes with one small matrix product. `python examples/routers.py`,
+  share of 200 held-out prompts sent to the right adapter:
+
+  | prompt characters | likelihood router | learned router |
+  |--:|--:|--:|
+  | 2 | 62% | 68% |
+  | 4 | 93% | 82% |
+  | 8 | 100% | 95% |
+  | 16 | 100% | 100% |
+
+  The learned router is about 40 times cheaper per request (0.05 ms
+  against 2 ms here, and the likelihood router's cost grows with every
+  adapter and with model size), a little better on two-character prompts,
+  and a little worse from four to eight. From 16 characters both are
+  always right, so a server can start with the cheap router and fall back
+  to likelihood scoring only when the classifier is unsure.
 
 ### Dropout and weight decay on adapters
 
@@ -304,7 +324,7 @@ second block):
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                     # 97 tests, a few seconds
+pytest -q                     # 102 tests, a few seconds
 python examples/finetune.py   # the results table, about 30 seconds
 python examples/sweep.py      # rank x learning rate x scaling, about a minute
 python examples/spectrum.py   # SVD of full and LoRA updates, about 20 seconds
@@ -313,6 +333,7 @@ python examples/qlora.py      # adapters on int8/int4/NF4 base weights, about 30
 python examples/regularize.py # dropout x weight decay vs forgetting, about a minute
 python examples/merge.py      # merging adapters vs routing prompts, about 20 seconds
 python examples/memory.py     # where training memory goes, a few seconds
+python examples/routers.py    # likelihood vs learned adapter router, about 20 seconds
 ```
 
 ## Tests
@@ -341,6 +362,9 @@ python examples/memory.py     # where training memory goes, a few seconds
 - TIES trims, elects signs and averages agreeing entries as specified, an
   applied average equals mixing at half weight and restores the weights,
   the prompt router picks the right adapter, and routing beats every merge.
+  The learned router's features count unigrams and bigrams, its
+  probabilities sum to one, it picks the right domain for held-out prompts
+  and agrees with the likelihood router on clear ones.
 - Memory accounting counts each saved intermediate once, a frozen model
   keeps no graph, parameter memory follows the trainable count, activations
   grow with the batch and barely change with LoRA, and LoRA's saving shrinks
