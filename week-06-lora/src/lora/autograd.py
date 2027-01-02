@@ -180,3 +180,25 @@ def normalize_columns(v: Tensor, eps: float = 1e-12) -> Tensor:
     n = np.sqrt((v.data ** 2).sum(axis=0, keepdims=True)) + eps
     u = v.data / n
     return Tensor._make(u, (v,), lambda g: ((g - u * (g * u).sum(axis=0, keepdims=True)) / n,))
+
+
+def checkpoint(fn, x: Tensor) -> Tensor:
+    """Run ``fn(x)`` without keeping its intermediates; recompute them in the backward pass.
+
+    Only the input and the output are held between forward and backward, so a
+    checkpointed block costs one extra forward pass and saves every activation
+    inside it. Gradients reach ``x`` and every parameter ``fn`` uses, exactly as
+    without checkpointing, provided ``fn`` is deterministic.
+    """
+    inner = fn(Tensor(x.data))
+    if not inner._parents:                  # nothing inside needs a gradient
+        return Tensor(inner.data)
+    out_data = inner.data
+    del inner
+
+    def back(g):
+        xin = Tensor(x.data, requires_grad=True)
+        fn(xin).backward(g)
+        return (xin.grad,)
+
+    return Tensor(out_data, parents=(x,), backward=back)

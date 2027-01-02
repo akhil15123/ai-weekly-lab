@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .autograd import Tensor, cross_entropy, embedding, gelu, layer_norm, softmax
+from .autograd import Tensor, checkpoint, cross_entropy, embedding, gelu, layer_norm, softmax
 
 
 class Module:
@@ -128,12 +128,13 @@ class GPT(Module):
         self.blocks = [Block(cfg, rng) for _ in range(cfg.layers)]
         self.ln = LayerNorm(cfg.d_model)
         self.head = Linear(cfg.d_model, cfg.vocab, rng)
+        self.checkpointing = False      # recompute each block in the backward pass to save memory
 
     def __call__(self, ids: np.ndarray) -> Tensor:
         ids = np.atleast_2d(ids)
         x = embedding(self.tok, ids) + embedding(self.pos, np.arange(ids.shape[1]))
         for blk in self.blocks:
-            x = blk(x)
+            x = checkpoint(blk, x) if self.checkpointing else blk(x)
         return self.head(self.ln(x))
 
     def loss(self, x: np.ndarray, y: np.ndarray) -> Tensor:
