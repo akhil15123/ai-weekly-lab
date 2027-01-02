@@ -5,5 +5,7 @@ from .lora import DoRALinear, LoRALinear, adapters, apply_lora, load_adapters, m
 from .nn import GPT, Config, Linear
 from .train import evaluate, generate, train
 
-__all__ = ["Tensor", "AdapterBank", "reset_adapters", "GPT", "Config", "Linear", "LoRALinear", "DoRALinear", "apply_lora", "adapters", "merge",
+from .router import PromptRouter
+
+__all__ = ["Tensor", "PromptRouter", "AdapterBank", "reset_adapters", "GPT", "Config", "Linear", "LoRALinear", "DoRALinear", "apply_lora", "adapters", "merge",
            "unmerge", "save_adapters", "load_adapters", "train", "evaluate", "generate"]
