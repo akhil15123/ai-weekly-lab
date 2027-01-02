@@ -15,6 +15,6 @@
 - [x] Merge adapters smarter than a plain sum (TIES-style sign agreement, or training a router over adapters)
 - [x] Per-row adapters in one batch (different adapter per request without switching)
 - [x] Double quantization of the group scales, as in QLoRA
-- [ ] Gradient checkpointing: recompute block activations in the backward pass and measure the trade
+- [x] Gradient checkpointing: recompute block activations in the backward pass and measure the trade
 - [ ] Learned router over adapters (a small classifier on the prompt) vs the likelihood router
 - [ ] Long-context check: does LoRA on position-sensitive layers adapt to longer contexts than pretraining?

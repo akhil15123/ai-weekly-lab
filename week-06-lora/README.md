@@ -34,6 +34,7 @@ gradient is checked against finite differences in the tests.
 - `bank.py`: `AdapterBank` (`add`, `use`, `off`, `mix`, `route`, `pick`) and `reset_adapters`.
 - `merging.py`: averaged and TIES merges of task adapters, applied to the base weights.
 - `memory.py`: measured training memory by weights, gradients, optimizer state and activations.
+- `autograd.checkpoint`: gradient checkpointing, used per block when `GPT.checkpointing` is on.
 - `quant.py`: group-wise `int2`..`int8` and NF4 quantization, double
   quantization of the scales, and `quantize_base`.
 
@@ -196,17 +197,19 @@ graph keeps for the backward pass (counted from the graph itself, at
 float32). `python examples/memory.py` uses a larger 4-layer, 128-dim model
 (0.8M parameters), in KiB:
 
-| one 32-character sequence | frozen weights | trainable | gradients | Adam state | activations | total |
-|---|--:|--:|--:|--:|--:|--:|
-| full fine-tune | 0 | 3,141 | 3,141 | 6,282 | 2,631 | 15,195 |
-| LoRA r=8, q,v | 3,141 | 64 | 64 | 128 | 2,815 | 6,212 |
-| LoRA r=8, all linears | 3,141 | 288 | 288 | 576 | 4,223 | 8,516 |
+| one 32-character sequence | frozen weights | trainable | gradients | Adam state | activations | recompute peak | total |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| full fine-tune | 0 | 3,141 | 3,141 | 6,282 | 2,631 | 0 | 15,195 |
+| LoRA r=8, q,v | 3,141 | 64 | 64 | 128 | 2,815 | 0 | 6,212 |
+| LoRA r=8, all linears | 3,141 | 288 | 288 | 576 | 4,223 | 0 | 8,516 |
+| full fine-tune + checkpointing | 0 | 3,141 | 3,141 | 6,282 | 135 | 640 | 13,339 |
+| LoRA r=8, q,v + checkpointing | 3,141 | 64 | 64 | 128 | 87 | 578 | 4,062 |
 
-| batch | full | LoRA q,v | LoRA all | saving (q,v) |
-|--:|--:|--:|--:|--:|
-| 1 | 15,195 | 6,212 | 8,516 | 59% |
-| 4 | 23,038 | 14,655 | 21,183 | 36% |
-| 16 | 54,412 | 48,429 | 71,853 | 11% |
+| batch | full | LoRA q,v | LoRA all | full + ckpt | LoRA q,v + ckpt |
+|--:|--:|--:|--:|--:|--:|
+| 1 | 15,195 | 6,212 | 8,516 | 13,339 | 4,062 |
+| 4 | 23,038 | 14,655 | 21,183 | 15,614 | 6,055 |
+| 16 | 54,412 | 48,429 | 71,853 | 24,716 | 14,029 |
 
 - The whole saving is in what scales with the trainable parameters: full
   fine-tuning with Adam holds four copies of every weight (weight,
@@ -218,7 +221,15 @@ float32). `python examples/memory.py` uses a larger 4-layer, 128-dim model
   costs more than full fine-tuning saves.
 - So LoRA pays off when weights dominate memory: big models and short
   batches, which is where it is used. Once activations dominate, the tools
-  are gradient checkpointing and smaller batches, not a lower rank. This is
+  are gradient checkpointing and smaller batches, not a lower rank.
+- Gradient checkpointing (`model.checkpointing = True`) keeps only each
+  block's input between the passes and recomputes the block's insides
+  during the backward pass, so at most one block's activations are alive at
+  a time ("recompute peak"). Gradients are bit-for-bit the same. At batch
+  16 it cuts LoRA's total from 48 MB to 14 MB, and the two savings stack:
+  LoRA removes the parameter-sized items, checkpointing the batch-sized
+  ones. The price is one extra forward pass per step, about 50% more time
+  per step here (0.069 s to 0.105 s). This is
   also why QLoRA quantizes the frozen copy: after LoRA it is the largest
   remaining item.
 
@@ -293,7 +304,7 @@ second block):
 
 ```bash
 pip install -e ".[dev]"
-pytest -q                     # 92 tests, a few seconds
+pytest -q                     # 97 tests, a few seconds
 python examples/finetune.py   # the results table, about 30 seconds
 python examples/sweep.py      # rank x learning rate x scaling, about a minute
 python examples/spectrum.py   # SVD of full and LoRA updates, about 20 seconds
@@ -334,6 +345,9 @@ python examples/memory.py     # where training memory goes, a few seconds
   keeps no graph, parameter memory follows the trainable count, activations
   grow with the batch and barely change with LoRA, and LoRA's saving shrinks
   as the batch grows.
+- Checkpointing gives the same gradients and training losses as the plain
+  graph, builds no graph for a constant function, and holds far fewer
+  activations plus one block's worth during recomputation.
 - NF4 levels match the paper's table, quantization round-trips exact levels,
   error grows as bits shrink, NF4 beats int4 on normal weights, only base
   linear weights are quantized, and adapters still train on a 4-bit base.
